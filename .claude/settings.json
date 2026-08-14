@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git branch:*)",
+      "Bash(git remote:*)",
+      "Bash(git fetch:*)",
+      "Bash(git merge-base:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git ls-files:*)",
+      "Bash(conda env list:*)",
+      "Bash(conda list:*)",
+      "Bash(~/anaconda3/envs/s2p-dev/bin/python:*)",
+      "Bash(~/anaconda3/envs/s2p-dev/bin/pytest:*)",
+      "Bash(~/anaconda3/envs/s2p-dev/bin/pip show:*)",
+      "Bash(~/anaconda3/envs/s2p-dev/bin/pip list:*)",
+      "Bash(gh repo view:*)",
+      "Bash(gh api:*)"
+    ],
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(conda remove:*)",
+      "Bash(conda env remove:*)",
+      "Bash(~/anaconda3/envs/suite2p/bin/pip install:*)",
+      "Bash(~/anaconda3/envs/suite2p-v13/bin/pip install:*)",
+      "Bash(~/anaconda3/envs/suite2p-v14/bin/pip install:*)",
+      "Bash(~/anaconda3/envs/suite2p-v14-cellpose3/bin/pip install:*)",
+      "Bash(~/anaconda3/envs/suite2p-v14-guitesting/bin/pip install:*)"
+    ]
+  }
+}
