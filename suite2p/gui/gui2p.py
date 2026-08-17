@@ -377,26 +377,13 @@ class MainWindow(QMainWindow):
                         self.colorbtns.button(9).setChecked(True)
                         self.colorbtns.button(9).press(self, 9)
                 elif event.key() == QtCore.Qt.Key_Left:
-                    ctype = self.iscell[self.ichosen]
-                    while -1:
-                        self.ichosen = (self.ichosen - 1) % len(self.stat)
-                        if self.iscell[self.ichosen] is ctype:
-                            break
-                    self.imerge = [self.ichosen]
-                    self.ROI_remove()
-                    self.update_plot()
-
+                    self.select_roi_step(-1)
                 elif event.key() == QtCore.Qt.Key_Right:
-                    ##Agus
-                    self.ROI_remove()
-                    ctype = self.iscell[self.ichosen]
-                    while 1:
-                        self.ichosen = (self.ichosen + 1) % len(self.stat)
-                        if self.iscell[self.ichosen] is ctype:
-                            break
-                    self.imerge = [self.ichosen]
-                    self.update_plot()
-                    self.show()
+                    self.select_roi_step(1)
+                elif event.key() == QtCore.Qt.Key_Comma:
+                    self.select_roi_step(-1, same_category=True)
+                elif event.key() == QtCore.Qt.Key_Period:
+                    self.select_roi_step(1, same_category=True)
                 ##Agus
                 elif event.key() == QtCore.Qt.Key_Up:
                     masks.flip_plot(self)
@@ -552,6 +539,28 @@ class MainWindow(QMainWindow):
             self.imerge = [self.ichosen]
             self.update_plot()
             self.show()
+
+    def select_roi_step(self, step, same_category=False):
+        """ move the ROI selection by step, wrapping around
+
+            with same_category, only stop on ROIs on the same side of the
+            cell / not cell split as the current one (bound to , and .);
+            otherwise step through every ROI in index order (arrow keys)
+        """
+        ncells = len(self.stat)
+        if ncells == 0:
+            return
+        ctype = self.iscell[self.ichosen]
+        n = self.ichosen
+        for i in range(ncells):
+            n = (n + step) % ncells
+            if not same_category or self.iscell[n] == ctype:
+                break
+        self.ichosen = n
+        self.imerge = [self.ichosen]
+        self.ROI_remove()
+        self.update_plot()
+        self.show()
 
     def ROIs_on(self, state):
         if QtCore.Qt.CheckState(state) == QtCore.Qt.Checked:
