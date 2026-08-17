@@ -9,7 +9,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QStyle
-from qtpy.QtWidgets import QMainWindow, QGridLayout, QCheckBox, QLabel, QLineEdit, QSlider, QFileDialog, QPushButton, QToolButton, QButtonGroup, QWidget
+from qtpy.QtWidgets import QMainWindow, QGridLayout, QCheckBox, QLabel, QLineEdit, QSlider, QSpinBox, QFileDialog, QPushButton, QToolButton, QButtonGroup, QWidget
 from scipy.ndimage import gaussian_filter1d
 from natsort import natsorted
 from tifffile import imread
@@ -157,6 +157,17 @@ class BinaryPlayer(QMainWindow):
         ll = QLabel("(when paused, left/right arrow keys can move slider)")
         ll.setStyleSheet("color: white;")
         self.l0.addWidget(ll, 16, 0, 1, 3)
+        # how far those arrow keys jump; defaulted from the movie length in
+        # setup_views, overridable here
+        self.frameDeltaLabel = QLabel("frame step:")
+        self.frameDeltaLabel.setStyleSheet("color: white;")
+        self.frameDeltaBox = QSpinBox()
+        self.frameDeltaBox.setRange(1, 100000)
+        self.frameDeltaBox.setValue(self.frameDelta)
+        self.frameDeltaBox.setFixedWidth(70)
+        self.frameDeltaBox.valueChanged.connect(self.frame_delta_changed)
+        self.l0.addWidget(self.frameDeltaLabel, 16, 3, 1, 1)
+        self.l0.addWidget(self.frameDeltaBox, 16, 4, 1, 1)
         #speedLabel = QLabel("Speed:")
         #self.speedSpinBox = QtGui.QSpinBox()
         #self.speedSpinBox.setRange(1, 9999)
@@ -502,8 +513,10 @@ class BinaryPlayer(QMainWindow):
     def setup_views(self):
         self.p1.clear()
         self.p2.clear()
-        self.ichosen = 0
-        self.ROIedit.setText("0")
+        # open on whichever cell is selected in the main window, so ctrl+b
+        # follows the curation rather than restarting at ROI 0
+        self.ichosen = int(getattr(self.parent(), "ichosen", 0))
+        self.ROIedit.setText(str(self.ichosen))
         # get scaling from 100 random frames
         frames = subsample_frames(self.ops, np.minimum(self.ops["nframes"] - 1, 100),
                                   self.reg_loc[-1])
@@ -526,6 +539,10 @@ class BinaryPlayer(QMainWindow):
         self.time_step = max(1, int(np.round(1. / self.ops["fs"] * 1000 / 5)))  # 5x real-time
         self.frameDelta = int(np.maximum(5, self.nframes / 200))
         self.frameSlider.setSingleStep(self.frameDelta)
+        self.frameDeltaBox.blockSignals(True)
+        self.frameDeltaBox.setRange(1, int(max(1, self.nframes)))
+        self.frameDeltaBox.setValue(self.frameDelta)
+        self.frameDeltaBox.blockSignals(False)
         self.currentMovieDirectory = QtCore.QFileInfo(self.filename).path()
         if self.nframes > 0:
             self.updateFrameSlider()
@@ -697,6 +714,10 @@ class BinaryPlayer(QMainWindow):
         self.yext = self.stat[self.ichosen]["yext"]
         self.xext = self.stat[self.ichosen]["xext"]
         #self.cmask[self.yext,self.xext,2] = (self.srange[1]-self.srange[0])/2 * np.ones((self.yext.size,),np.float32)
+
+    def frame_delta_changed(self):
+        self.frameDelta = int(self.frameDeltaBox.value())
+        self.frameSlider.setSingleStep(self.frameDelta)
 
     def go_to_frame(self):
         self.cframe = int(self.frameSlider.value())
