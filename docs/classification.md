@@ -18,7 +18,9 @@ The default classifier uses three features from each ROI's statistics, but the u
 
 3. **Logistic regression**: The log-likelihoods from each feature are combined using a logistic regression classifier (L2 regularization of 100, `liblinear` solver). This effectively learns the relative importance of each feature -- a simple naive Bayes classifier would weight all features equally.
 
-4. **Output**: The classifier outputs a probability for each ROI. ROIs with probability > 0.5 are labeled as cells. The results are saved in `iscell.npy` as an (n_rois, 2) array, where column 0 is the binary label and column 1 is the probability. In the GUI the user can change the probability threshold and press enter to apply the new threshold.
+4. **Output**: The classifier outputs a probability for each ROI. ROIs with probability > 0.5 are labeled as cells. The results are saved in `iscell.npy` as an (n_rois, 2) array, where column 0 is the binary label and column 1 is the probability. In the GUI the user can change the probability threshold and press enter to apply the new threshold; this only relabels ROIs you have not yet confirmed (see `cellstate.npy` in [outputs](outputs.md)).
+
+Only ROIs you have confirmed as cell or not cell are used as training data when you add a dataset to a classifier. Unsorted ROIs carry the classifier's own guess, so feeding them back would just reinforce it. Datasets with no `cellstate.npy` predate curation states and contribute every ROI, as before.
 
 ## Classifier files
 
