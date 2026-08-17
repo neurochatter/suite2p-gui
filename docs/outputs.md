@@ -16,6 +16,14 @@ The pipeline saves its outputs as `.npy` files in each plane folder (`plane0/`, 
 and second column is probability that the ROI is a cell based on the
 default classifier (n_rois by 2)
 
+`cellstate.npy`: manual curation state of each ROI (n_rois), one of
+`0` unsorted, `1` confirmed cell, `2` confirmed not cell. The pipeline
+writes all-unsorted; the GUI updates it as you curate. Confirmed ROIs
+force the matching value in column 0 of `iscell.npy`, while unsorted
+ROIs keep whatever call the classifier gave them, so `iscell.npy` means
+exactly what it always did. A dataset processed before this file existed
+simply has no `cellstate.npy`, and reads back as entirely unsorted.
+
 `reg_outputs.npy`: registration outputs including shifts, reference image, and mean images (dictionary)
 
 `detect_outputs.npy`: detection outputs including correlation and projection maps (dictionary)

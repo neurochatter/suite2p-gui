@@ -10,6 +10,7 @@ from qtpy.QtWidgets import QMainWindow, QApplication, QWidget, QGridLayout, QChe
 
 from . import menus, io, merge, views, buttons, classgui, traces, graphics, masks, utils, rungui
 from .. import run_s2p, default_settings
+from .. import curation
 
 
 class MainWindow(QMainWindow):
@@ -211,23 +212,15 @@ class MainWindow(QMainWindow):
     def roi_text(self, state):
         if QtCore.Qt.CheckState(state) == QtCore.Qt.Checked:
             for n in range(len(self.roi_text_labels)):
-                if self.iscell[n] == 1:
-                    self.p1.addItem(self.roi_text_labels[n])
-                else:
-                    self.p2.addItem(self.roi_text_labels[n])
+                self.panels[int(self.roi_panel[n])].addItem(self.roi_text_labels[n])
             self.roitext = True
         else:
             for n in range(len(self.roi_text_labels)):
-                if self.iscell[n] == 1:
-                    try:
-                        self.p1.removeItem(self.roi_text_labels[n])
-                    except:
-                        pass
-                else:
-                    try:
-                        self.p2.removeItem(self.roi_text_labels[n])
-                    except:
-                        pass
+                try:
+                    self.panels[int(self.roi_panel[n])].removeItem(
+                        self.roi_text_labels[n])
+                except:
+                    pass
 
             self.roitext = False
 
@@ -245,55 +238,48 @@ class MainWindow(QMainWindow):
         self.win.move(600, 0)
         self.win.resize(1000, 500)
         self.l0.addWidget(self.win, 1, 2, b0 - 1, 30)
-        layout = self.win.ci.layout
-        # --- cells image
-        self.p1 = graphics.ViewBox(parent=self, lockAspect=True, name="plot1",
-                                   border=[100, 100, 100], invertY=True)
-        self.win.addItem(self.p1, 0, 0)
-        self.p1.setMenuEnabled(False)
-        self.p1.scene().contextMenuItem = self.p1
-        self.view1 = pg.ImageItem(viewbox=self.p1, parent=self)
-        self.view1.autoDownsample = False
-        self.color1 = pg.ImageItem(viewbox=self.p1, parent=self)
-        self.color1.autoDownsample = False
-        self.p1.addItem(self.view1)
-        self.p1.addItem(self.color1)
-        self.view1.setLevels([0, 255])
-        self.color1.setLevels([0, 255])
-        #self.view1.setImage(np.random.rand(500,500,3))
-        #x = np.arange(0,500)
-        #img = np.concatenate((np.zeros((500,500,3)), 127*(1+np.tile(np.sin(x/100)[:,np.newaxis,np.newaxis],(1,500,1)))),axis=-1)
-        #self.color1.setImage(img)
-        # --- noncells image
-        self.p2 = graphics.ViewBox(parent=self, lockAspect=True, name="plot2",
-                                   border=[100, 100, 100], invertY=True)
-        self.win.addItem(self.p2, 0, 1)
-        self.p2.setMenuEnabled(False)
-        self.p2.scene().contextMenuItem = self.p2
-        self.view2 = pg.ImageItem(viewbox=self.p1, parent=self)
-        self.view2.autoDownsample = False
-        self.color2 = pg.ImageItem(viewbox=self.p1, parent=self)
-        self.color2.autoDownsample = False
-        self.p2.addItem(self.view2)
-        self.p2.addItem(self.color2)
-        self.view2.setLevels([0, 255])
-        self.color2.setLevels([0, 255])
+        # --- one ROI image per class, side by side, all sharing a view range.
+        # panel 0 is the link master; its name stays "plot1" because several
+        # places link to that string by name.
+        self.panels = []
+        self.viewimgs = []
+        self.colorimgs = []
+        for i in range(masks.NPANEL):
+            p = graphics.ViewBox(parent=self, lockAspect=True,
+                                 name="plot%d" % (i + 1),
+                                 border=[100, 100, 100], invertY=True)
+            self.win.addItem(p, 0, i)
+            p.setMenuEnabled(False)
+            p.scene().contextMenuItem = p
+            view = pg.ImageItem(viewbox=p, parent=self)
+            view.autoDownsample = False
+            color = pg.ImageItem(viewbox=p, parent=self)
+            color.autoDownsample = False
+            p.addItem(view)
+            p.addItem(color)
+            view.setLevels([0, 255])
+            color.setLevels([0, 255])
+            if i > 0:
+                p.setXLink("plot1")
+                p.setYLink("plot1")
+            self.panels.append(p)
+            self.viewimgs.append(view)
+            self.colorimgs.append(color)
 
-        # LINK TWO VIEWS!
-        self.p2.setXLink("plot1")
-        self.p2.setYLink("plot1")
+        # names kept for the many call sites that still reach for them directly
+        self.p1, self.p2 = self.panels[0], self.panels[1]
+        self.view1, self.view2 = self.viewimgs[0], self.viewimgs[1]
+        self.color1, self.color2 = self.colorimgs[0], self.colorimgs[1]
 
         # --- fluorescence trace plot
         self.p3 = graphics.TraceBox(parent=self, invertY=False)
         self.p3.setMouseEnabled(x=True, y=False)
         self.p3.enableAutoRange(x=True, y=True)
-        self.win.addItem(self.p3, row=1, col=0, colspan=2)
-        #self.p3 = pg.PlotItem()
-        #self.v3.addItem(self.p3)
+        self.win.addItem(self.p3, row=1, col=0, colspan=masks.NPANEL)
         self.win.ci.layout.setRowStretchFactor(0, 2)
         layout = self.win.ci.layout
-        layout.setColumnMinimumWidth(0, 1)
-        layout.setColumnMinimumWidth(1, 1)
+        for i in range(masks.NPANEL):
+            layout.setColumnMinimumWidth(i, 1)
         layout.setHorizontalSpacing(20)
         #self.win.scene().sigMouseClicked.connect(self.plot_clicked)
 
@@ -389,7 +375,13 @@ class MainWindow(QMainWindow):
                     self.select_roi_step(1, same_category=True)
                 ##Agus
                 elif event.key() == QtCore.Qt.Key_Up:
-                    masks.flip_plot(self)
+                    masks.set_state(self, curation.CELL)
+                    self.ROI_remove()
+                elif event.key() == QtCore.Qt.Key_Down:
+                    masks.set_state(self, curation.NOTCELL)
+                    self.ROI_remove()
+                elif event.key() == QtCore.Qt.Key_Backspace:
+                    masks.set_state(self, curation.UNSORTED)
                     self.ROI_remove()
 
     def update_plot(self):
@@ -403,8 +395,8 @@ class MainWindow(QMainWindow):
         traces.plot_trace(self)
         if self.zoomtocell:
             self.zoom_to_cell()
-        self.p1.show()
-        self.p2.show()
+        for p in self.panels:
+            p.show()
         self.win.show()
         self.show()
 
@@ -452,23 +444,24 @@ class MainWindow(QMainWindow):
     def top_number_chosen(self):
         self.ntop = int(self.topedit.text())
         if self.loaded:
-            if not self.sizebtns.button(1).isChecked():
+            if self.active_panel() is not None:
                 for b in [1, 2]:
                     if self.topbtns.button(b).isChecked():
                         self.topbtns.button(b).top_selection(self)
                         self.show()
 
+    def active_panel(self):
+        """ index of the panel currently shown on its own, None if all are """
+        for btn in self.sizebtns.buttons():
+            if btn.isChecked():
+                return btn.panel
+        return None
+
     def ROI_selection(self):
-        draw = False
-        if self.sizebtns.button(0).isChecked():
-            wplot = 0
-            view = self.p1.viewRange()
-            draw = True
-        elif self.sizebtns.button(2).isChecked():
-            wplot = 1
-            view = self.p2.viewRange()
-            draw = True
+        wplot = self.active_panel()
+        draw = wplot is not None
         if draw:
+            view = self.panels[wplot].viewRange()
             self.ROI_remove()
             self.topbtns.button(0).setStyleSheet(self.stylePressed)
             self.ROIplot = wplot
@@ -481,22 +474,16 @@ class MainWindow(QMainWindow):
             imx = imx - dx / 2
             imy = imy - dy / 2
             self.ROI = pg.RectROI([imx, imy], [dx, dy], pen="w", sideScalers=True)
-            if wplot == 0:
-                self.p1.addItem(self.ROI)
-            else:
-                self.p2.addItem(self.ROI)
+            self.panels[wplot].addItem(self.ROI)
             self.ROI_position()
             self.ROI.sigRegionChangeFinished.connect(self.ROI_position)
             self.isROI = True
 
     def ROI_remove(self):
         if self.isROI:
-            if self.ROIplot == 0:
-                self.p1.removeItem(self.ROI)
-            else:
-                self.p2.removeItem(self.ROI)
+            self.panels[self.ROIplot].removeItem(self.ROI)
             self.isROI = False
-        if self.sizebtns.button(1).isChecked():
+        if self.active_panel() is None:
             self.topbtns.button(0).setStyleSheet(self.styleInactive)
             self.topbtns.button(0).setEnabled(False)
         else:
@@ -504,10 +491,7 @@ class MainWindow(QMainWindow):
 
     def ROI_position(self):
         pos0 = self.ROI.getSceneHandlePositions()
-        if self.ROIplot == 0:
-            pos = self.p1.mapSceneToView(pos0[0][1])
-        else:
-            pos = self.p2.mapSceneToView(pos0[0][1])
+        pos = self.panels[self.ROIplot].mapSceneToView(pos0[0][1])
         posy = pos.y()
         posx = pos.x()
         sizex, sizey = self.ROI.size()
@@ -546,18 +530,18 @@ class MainWindow(QMainWindow):
     def select_roi_step(self, step, same_category=False):
         """ move the ROI selection by step, wrapping around
 
-            with same_category, only stop on ROIs on the same side of the
-            cell / not cell split as the current one (bound to , and .);
-            otherwise step through every ROI in index order (arrow keys)
+            with same_category, only stop on ROIs in the same panel as the
+            current one (bound to , and .); otherwise step through every ROI
+            in index order (arrow keys)
         """
         ncells = len(self.stat)
         if ncells == 0:
             return
-        ctype = self.iscell[self.ichosen]
+        ctype = self.cellstate[self.ichosen]
         n = self.ichosen
         for i in range(ncells):
             n = (n + step) % ncells
-            if not same_category or self.iscell[n] == ctype:
+            if not same_category or self.cellstate[n] == ctype:
                 break
         self.ichosen = n
         self.imerge = [self.ichosen]
@@ -568,12 +552,12 @@ class MainWindow(QMainWindow):
     def ROIs_on(self, state):
         if QtCore.Qt.CheckState(state) == QtCore.Qt.Checked:
             self.ops_plot["ROIs_on"] = True
-            self.p1.addItem(self.color1)
-            self.p2.addItem(self.color2)
+            for p, color in zip(self.panels, self.colorimgs):
+                p.addItem(color)
         else:
             self.ops_plot["ROIs_on"] = False
-            self.p1.removeItem(self.color1)
-            self.p2.removeItem(self.color2)
+            for p, color in zip(self.panels, self.colorimgs):
+                p.removeItem(color)
         self.win.show()
         self.show()
 
@@ -696,10 +680,9 @@ class MainWindow(QMainWindow):
             icent = np.array(self.stat[self.ichosen]["med"])
             imin = icent - irange
             imax = icent + irange
-        self.p1.setYRange(imin[0], imax[0])
-        self.p1.setXRange(imin[1], imax[1])
-        self.p2.setYRange(imin[0], imax[0])
-        self.p2.setXRange(imin[1], imax[1])
+        for p in self.panels:
+            p.setYRange(imin[0], imax[0])
+            p.setXRange(imin[1], imax[1])
         self.win.show()
         self.show()
 

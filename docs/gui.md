@@ -3,11 +3,23 @@
 Once you’ve run the processing, you can open the output `stat.npy`
 file from the GUI. This allows you to explore the data in depth both
 spatially and in time. In addition you can classify ROIs as ‘cells’ or
-‘NOT cells’ (left or right side of screen) and train a classifier to
-automatically identify the cells as one of these two classes. Note that
-these categories do not have to be ‘cells’ and ‘NOT cells’, they could
-be ‘boutons’ and ‘NOT boutons’, we just chose to say ‘cells’ because
-that’s the most common ROI studied.
+‘NOT cells’ and train a classifier to automatically identify the cells
+as one of these two classes. Note that these categories do not have to
+be ‘cells’ and ‘NOT cells’, they could be ‘boutons’ and ‘NOT boutons’,
+we just chose to say ‘cells’ because that’s the most common ROI studied.
+
+ROIs sit in one of **three** panels, left to right: *not cells*,
+*unsorted*, *cells*. Everything starts *unsorted* — including datasets
+processed before this existed — and moves out of the middle panel only
+when you say so. That is what tells you whether an ROI on the ‘not cell’
+side is a confirmed rejection or one you simply have not looked at yet.
+The buttons above the panels show how many ROIs are in each, and clicking
+one blows that panel up to the full width; *all* shows all three.
+
+The curation state is saved in `cellstate.npy` next to `iscell.npy`.
+`iscell.npy` keeps its usual meaning and format, so existing analysis
+code is unaffected: confirming an ROI sets its 0/1 label, and unsorted
+ROIs keep whatever call the classifier gave them.
 
 You can now **drag and drop** your `stat.npy` files into the GUI!
 
@@ -87,8 +99,9 @@ vice versa this will overwrite the rastermap colors.
 - left click = select cell
 - left click + CTRL = select multiple cells
 - left click + drag = moves field of view
-- right click = flip selected cell(s) from left<->right, – or if
-  clicked in trace view, will open up “export” option
+- right click = move selected ROI(s) one panel to the right
+  (shift+right click moves them left), – or if clicked in trace view,
+  will open up “export” option
 - scroll wheel = zoom in and out
 
 ### Keyboard shortcuts
@@ -99,8 +112,11 @@ vice versa this will overwrite the rastermap colors.
 - O = turn of ROIs in non-ROI view
 - Q-U = different views (can change saturation with slider)
 - A-M = different color maps
-- Left and right keys = cycle between cells of same panel
-- Up Key = flip selected cell to other panel
+- Left and right keys = cycle between all ROIs in index order
+- , and . = cycle between ROIs of the same panel
+- Up Key = confirm selected ROI(s) as cells
+- Down Key = confirm selected ROI(s) as NOT cells
+- Backspace = send selected ROI(s) back to unsorted
 - Alt+Enter = merge selected ROIs
 
 * note you can also ask the GUI to auto-suggest merges with the Merge>Auto-suggest merges window \*
@@ -108,7 +124,7 @@ vice versa this will overwrite the rastermap colors.
 ### Multi-cell selection
 
 You can select multiple cells by holding down CTRL while left-clicking
-on cells. If you are in ‘cells’ or ‘NOT cells’ view (not ‘both’ view),
+on cells. If you are viewing a single panel (not the ‘all’ view),
 then several buttons for multi-cell selection activate.
 
 ![image](_static/multi_select.PNG)
@@ -156,9 +172,14 @@ modified by the user.
 
 After running suite2p, the cells are automatically classified by the
 default classifier (at the time of running the pipeline), and these cell
-probabilities are shown as the colors in the *classifier* view. You can
-then further manually curate this data (flipping cells left and right
-depending on your criteria).
+probabilities are shown as the colors in the *classifier* view. Every ROI
+still starts *unsorted*, because the classifier’s call is a guess and not
+a decision. You can then manually curate this data, moving ROIs into the
+*cells* and *not cells* panels depending on your criteria.
+
+Only ROIs you have confirmed are used as training data when you add the
+dataset to a classifier — unsorted ROIs carry the classifier’s own output,
+so feeding them back would just reinforce it.
 
 ### Adding data to a classifier
 
@@ -190,7 +211,8 @@ iscell probability according to the new classifier, but they will retain
 their previous category and the `iscell.npy` file will not be updated.
 If you want to apply this new classifier to the ROIs category and update
 the `iscell.npy` file, then click the classifier probability box, enter
-your threshold, and press enter.
+your threshold, and press enter. This only relabels ROIs that are still
+unsorted; anything you have confirmed keeps the label you gave it.
 
 ## Visualizing activity
 

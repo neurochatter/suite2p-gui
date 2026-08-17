@@ -140,12 +140,11 @@ def init_views(parent):
 
 
 def plot_views(parent):
-    """ set parent.view1 and parent.view2 image based on parent.ops_plot["view"]"""
+    """ set every panel background image based on parent.ops_plot["view"]"""
     k = parent.ops_plot["view"]
-    parent.view1.setImage(parent.views[k], levels=parent.ops_plot["saturation"])
-    parent.view2.setImage(parent.views[k], levels=parent.ops_plot["saturation"])
-    parent.view1.show()
-    parent.view2.show()
+    for view in parent.viewimgs:
+        view.setImage(parent.views[k], levels=parent.ops_plot["saturation"])
+        view.show()
 
 
 class ViewButton(QPushButton):

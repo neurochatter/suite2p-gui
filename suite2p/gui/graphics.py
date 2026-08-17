@@ -39,9 +39,6 @@ class ViewBox(pg.ViewBox):
             self.menu = ViewBoxMenu(self)
         self.name = name
         self.parent = parent
-        if self.name == "plot2":
-            self.setXLink(parent.p1)
-            self.setYLink(parent.p1)
 
         # set state
         self.state["enableMenu"] = enableMenu
@@ -56,10 +53,7 @@ class ViewBox(pg.ViewBox):
             pos = self.mapSceneToView(ev.scenePos())
             posy = int(pos.x())
             posx = int(pos.y())
-            if self.name == "plot1":
-                iplot = 0
-            else:
-                iplot = 1
+            iplot = self.parent.panels.index(self)
             if posy >= 0 and posx >= 0 and posy <= self.parent.Lx and posx <= self.parent.Ly:
                 ichosen = int(self.parent.rois["iROI"][iplot, 0, posx, posy])
                 if ichosen < 0:
@@ -71,13 +65,15 @@ class ViewBox(pg.ViewBox):
                         if ichosen not in self.parent.imerge:
                             self.parent.imerge = [ichosen]
                             self.parent.ichosen = ichosen
-                        masks.flip_plot(self.parent)
+                        # step one panel right, or left with shift held
+                        step = -1 if ev.modifiers() == QtCore.Qt.ShiftModifier else 1
+                        masks.step_state(self.parent, step)
                     else:
                         merged = False
                         if ev.modifiers() == QtCore.Qt.ShiftModifier or ev.modifiers(
                         ) == QtCore.Qt.ControlModifier:
-                            if self.parent.iscell[self.parent.imerge[
-                                    0]] == self.parent.iscell[ichosen]:
+                            if self.parent.cellstate[self.parent.imerge[
+                                    0]] == self.parent.cellstate[ichosen]:
                                 if ichosen not in self.parent.imerge:
                                     self.parent.imerge.append(ichosen)
                                     self.parent.ichosen = ichosen
@@ -93,7 +89,7 @@ class ViewBox(pg.ViewBox):
 
                     if self.parent.isROI:
                         self.parent.ROI_remove()
-                    if not self.parent.sizebtns.button(1).isChecked():
+                    if self.parent.active_panel() is not None:
                         for btn in self.parent.topbtns.buttons():
                             if btn.isChecked():
                                 btn.setStyleSheet(self.parent.styleUnpressed)
@@ -102,16 +98,16 @@ class ViewBox(pg.ViewBox):
     def zoom_plot(self):
         self.setXRange(0, self.parent.ops["Lx"])
         self.setYRange(0, self.parent.ops["Ly"])
-        self.parent.p2.setXLink(self.parent.p1)
-        self.parent.p2.setYLink(self.parent.p1)
+        for p in self.parent.panels[1:]:
+            p.setXLink(self.parent.panels[0])
+            p.setYLink(self.parent.panels[0])
         self.parent.show()
 
 
 def init_range(parent):
-    parent.p1.setXRange(0, parent.ops["Lx"])
-    parent.p1.setYRange(0, parent.ops["Ly"])
-    parent.p2.setXRange(0, parent.ops["Lx"])
-    parent.p2.setYRange(0, parent.ops["Ly"])
+    for p in parent.panels:
+        p.setXRange(0, parent.ops["Lx"])
+        p.setYRange(0, parent.ops["Ly"])
     parent.p3.setLimits(xMin=0, xMax=parent.Fcell.shape[1])
     parent.trange = np.arange(0, parent.Fcell.shape[1])
 

@@ -399,7 +399,7 @@ def run_s2p(db={}, settings=default_settings(), server={}):
         files_to_remove = [
             "detect_outputs.npy", "stat.npy", 
             "F.npy", "Fneu.npy", "F_chan2.npy", "Fneu_chan2.npy", 
-            "spks.npy", "iscell.npy", "redcell.npy"
+            "spks.npy", "iscell.npy", "cellstate.npy", "redcell.npy"
         ]
         for f in plane_folders:
             np.save(os.path.join(f, "settings.npy"), settings)

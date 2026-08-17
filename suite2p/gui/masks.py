@@ -11,6 +11,28 @@ from matplotlib.colors import hsv_to_rgb
 
 import suite2p.gui.merge
 from . import io
+from .. import curation
+
+# number of side-by-side ROI images, one per curation state. every class-keyed
+# array has this as its leading dimension, and panel i shows the ROIs whose
+# state is PANEL_STATES[i] -- left to right, not-cell / unsorted / cell
+NPANEL = curation.NPANEL
+PANEL_STATES = curation.PANEL_ORDER
+# state value -> panel index
+PANEL_OF_STATE = {s: i for i, s in enumerate(PANEL_STATES)}
+
+
+def panel_of(parent, n):
+    """ panel ROI n belongs in, given its current curation state """
+    return PANEL_OF_STATE[int(parent.cellstate[n])]
+
+
+def panel_index(parent):
+    """ which panel each ROI belongs in, as an int array of length ncells """
+    panel = np.zeros(len(parent.cellstate), np.int32)
+    for state, i in PANEL_OF_STATE.items():
+        panel[parent.cellstate == state] = i
+    return panel
 
 
 def make_buttons(parent, b0):
@@ -153,17 +175,36 @@ def make_colors(parent):
     #parent.cc = cc
 
 
-def flip_plot(parent):
+def assign_state(parent, n, state):
+    """ set ROI n's curation state, keeping iscell in step
+
+    confirming forces the effective label; un-confirming leaves the label alone,
+    so an ROI sent back to unsorted keeps whatever call it currently carries
+    until the classifier threshold is re-applied.
+    """
+    parent.cellstate[n] = state
+    if state == curation.CELL:
+        parent.iscell[n] = True
+    elif state == curation.NOTCELL:
+        parent.iscell[n] = False
+
+
+def step_state(parent, step):
+    """ move the selected ROIs one panel along, wrapping around """
+    i = (panel_of(parent, parent.ichosen) + step) % NPANEL
+    set_state(parent, PANEL_STATES[i])
+
+
+def set_state(parent, state):
+    """ curate the selected ROIs as `state` and move them into its panel """
     parent.iflip = parent.ichosen
     for n in parent.imerge:
-        iscell = int(parent.iscell[n])
-
-        parent.iscell[n] = ~parent.iscell[n]
+        assign_state(parent, n, state)
         parent.ichosen = n
         flip_roi(parent)
         if "imerge" in parent.stat[n]:
             for k in parent.stat[n]["imerge"]:
-                parent.iscell[k] = ~parent.iscell[k]
+                assign_state(parent, k, state)
 
     parent.update_plot()
 
@@ -208,29 +249,26 @@ def make_colorbar(parent, b0):
 
 def init_masks(parent):
     """
-    creates RGB masks using stat and puts them in M0 or M1 depending on
-    whether or not iscell is True for a given ROI
+    creates RGB masks from stat and sorts each ROI into one of the NPANEL
+    images according to `panel_index`
     args:
         settings: mean_image, Vcorr
         stat: xpix,ypix,xext,yext
-        iscell: vector with True if ROI is cell
         settings_plot: plotROI, view, color, randcols
-    outputs:
-        M0: ROIs that are True in iscell
-        M1: ROIs that are False in iscell
-
+    sets:
+        parent.roi_panel and the panel-keyed arrays in parent.rois / parent.colors
     """
     stat = parent.stat
-    iscell = parent.iscell
     cols = parent.colors["cols"]
     ncells = len(stat)
     Ly = parent.Ly
     Lx = parent.Lx
-    parent.rois["Sroi"] = np.zeros((2, Ly, Lx), "bool")
+    parent.roi_panel = panel_index(parent)
+    parent.rois["Sroi"] = np.zeros((NPANEL, Ly, Lx), "bool")
     LamAll = np.zeros((Ly, Lx), np.float32)
     # these have 3 layers
-    parent.rois["Lam"] = np.zeros((2, 3, Ly, Lx), np.float32)
-    parent.rois["iROI"] = -1 * np.ones((2, 3, Ly, Lx), np.int32)
+    parent.rois["Lam"] = np.zeros((NPANEL, 3, Ly, Lx), np.float32)
+    parent.rois["iROI"] = -1 * np.ones((NPANEL, 3, Ly, Lx), np.int32)
 
     if parent.checkBoxN.isChecked():
         parent.checkBoxN.setChecked(False)
@@ -248,7 +286,7 @@ def init_masks(parent):
             xpix = stat[n]["xpix"]
             lam = stat[n]["lam"]
             lam = lam / lam.sum()
-            i = int(1 - iscell[n])
+            i = int(parent.roi_panel[n])
             # add cell on top
             parent.rois["iROI"][i, 2, ypix, xpix] = parent.rois["iROI"][i, 1, ypix,
                                                                         xpix]
@@ -276,14 +314,14 @@ def init_masks(parent):
     parent.rois["LamMean"] = LamAll[LamAll > 1e-10].mean()
     parent.rois["LamNorm"] = np.maximum(
         0, np.minimum(1, 0.75 * parent.rois["Lam"][:, 0] / parent.rois["LamMean"]))
-    parent.colors["RGB"] = np.zeros((2, cols.shape[0], Ly, Lx, 4), np.uint8)
+    parent.colors["RGB"] = np.zeros((NPANEL, cols.shape[0], Ly, Lx, 4), np.uint8)
 
     for c in range(0, cols.shape[0]):
         rgb_masks(parent, cols[c], c)
 
 
 def rgb_masks(parent, col, c):
-    for i in range(2):
+    for i in range(NPANEL):
         #S = np.expand_dims(parent.rois["Sroi"][i],axis=2)
         H = col[parent.rois["iROI"][i, 0], :]
         #H = np.expand_dims(H,axis=2)
@@ -295,37 +333,29 @@ def rgb_masks(parent, col, c):
 def draw_masks(parent):  #settings, stat, settings_plot, iscell, ichosen):
     """
 
-    creates RGB masks using stat and puts them in M0 or M1 depending on
-    whether or not iscell is True for a given ROI
+    creates the RGB image for each panel and highlights the selected ROIs
     args:
         settings: mean_image, Vcorr
         stat: xpix,ypix
-        iscell: vector with True if ROI is cell
         settings_plot: plotROI, view, color, randcols
     outputs:
-        M0: ROIs that are True in iscell
-        M1: ROIs that are False in iscell
+        list of NPANEL RGBA images, in panel order
 
     """
-    ncells = parent.iscell.shape[0]
-    plotROI = parent.ops_plot["ROIs_on"]
     view = parent.ops_plot["view"]
     color = parent.ops_plot["color"]
     opacity = parent.ops_plot["opacity"]
 
-    wplot = int(1 - parent.iscell[parent.ichosen])
     # reset transparency
-    for i in range(2):
+    for i in range(NPANEL):
         parent.colors["RGB"][i, color, :, :,
                              3] = (opacity[view == 0] * parent.rois["Sroi"][i] *
                                    parent.rois["LamNorm"][i]).astype(np.uint8)
-    M = [
-        np.array(parent.colors["RGB"][0, color]),
-        np.array(parent.colors["RGB"][1, color])
-    ]
+    M = [np.array(parent.colors["RGB"][i, color]) for i in range(NPANEL)]
 
     if view == 0:
         for n in parent.imerge:
+            wplot = int(parent.roi_panel[n])
             ypix = parent.stat[n]["ypix"].flatten()
             xpix = parent.stat[n]["xpix"].flatten()
             v = (parent.rois["iROI"][wplot][:, ypix, xpix] > -1).sum(axis=0) - 1
@@ -333,6 +363,7 @@ def draw_masks(parent):  #settings, stat, settings_plot, iscell, ichosen):
             M[wplot] = make_chosen_ROI(M[wplot], ypix, xpix, v)
     else:
         for n in parent.imerge:
+            wplot = int(parent.roi_panel[n])
             ycirc = parent.stat[n]["ycirc"]
             xcirc = parent.stat[n]["xcirc"]
             ypix = parent.stat[n]["ypix"].flatten()
@@ -342,7 +373,7 @@ def draw_masks(parent):  #settings, stat, settings_plot, iscell, ichosen):
             sat = 1
             M[wplot] = make_chosen_circle(M[wplot], ycirc, xcirc, col, sat)
 
-    return M[0], M[1]
+    return M
 
 
 def make_chosen_ROI(M0, ypix, xpix, v):
@@ -473,13 +504,9 @@ def plot_colorbar(parent):
 
 
 def plot_masks(parent, M):
-    #M = parent.RGB[:,:,np.newaxis], parent.Alpha[]
-    parent.color1.setImage(M[0], levels=(0., 255.))
-    parent.color2.setImage(M[1], levels=(0., 255.))
-
-    #    parent.p1.addItem(txt)
-    parent.color1.show()
-    parent.color2.show()
+    for img, m in zip(parent.colorimgs, M):
+        img.setImage(m, levels=(0., 255.))
+        img.show()
 
 
 def remove_roi(parent, n, i0):
@@ -546,7 +573,7 @@ def redraw_masks(parent, ypix, xpix):
     redraw masks after roi added/removed
     """
     for c in range(parent.colors["cols"].shape[0]):
-        for i in range(2):
+        for i in range(NPANEL):
             col = parent.colors["cols"][c]
             rgb = col[parent.rois["iROI"][i, 0, ypix, xpix], :]
             parent.colors["RGB"][i, c, ypix, xpix, :3] = rgb
@@ -554,25 +581,23 @@ def redraw_masks(parent, ypix, xpix):
 
 def flip_roi(parent):
     """
-    flips roi to other plot
+    moves parent.ichosen into whichever panel its current class puts it in
     there are 3 levels of overlap so this may be buggy if more than 3 cells are on
     top of each other
     """
-    cols = parent.ops_plot["color"]
     n = parent.ichosen
-    i = int(1 - parent.iscell[n])
-    i0 = 1 - i
+    i0 = int(parent.roi_panel[n])
+    i = panel_of(parent, n)
+    if i == i0:
+        return
+    parent.roi_panel[n] = i
     if parent.checkBoxN.isChecked():
-        if i0 == 0:
-            parent.p1.removeItem(parent.roi_text_labels[n])
-            parent.p2.addItem(parent.roi_text_labels[n])
-        else:
-            parent.p2.removeItem(parent.roi_text_labels[n])
-            parent.p1.addItem(parent.roi_text_labels[n])
+        parent.panels[i0].removeItem(parent.roi_text_labels[n])
+        parent.panels[i].addItem(parent.roi_text_labels[n])
 
     # remove ROI
     remove_roi(parent, n, i0)
-    # add cell to other side (on top) and push down overlaps
+    # add cell to the new panel (on top) and push down overlaps
     add_roi(parent, n, i)
     # redraw colors
     ypix = parent.stat[n]["ypix"]

@@ -237,6 +237,7 @@ spks.npy: array of deconvolved traces (ROIs by timepoints)
 stat.npy: array of statistics computed for each cell (ROIs by 1)
 settings.npy: options and intermediate outputs
 iscell.npy: specifies whether an ROI is a cell, first column is 0/1, and second column is probability that the ROI is a cell based on the default classifier
+cellstate.npy: manual curation state of each ROI - 0 unsorted, 1 confirmed cell, 2 confirmed not cell
 ~~~~
 
 # License
