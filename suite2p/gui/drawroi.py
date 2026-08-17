@@ -14,6 +14,7 @@ from scipy import stats
 from scipy.ndimage import rotate
 
 from . import io
+from .. import curation
 from ..extraction import masks
 from ..detection.stats import roi_stats
 from ..extraction import preprocess
@@ -289,6 +290,12 @@ class ROIDraw(QMainWindow):
         new_iscell = np.ones((self.nROIs, 2))
         new_iscell = np.concatenate((new_iscell, iscell_prob), axis=0)
         np.save(os.path.join(self.parent.basename, "iscell.npy"), new_iscell)
+
+        # a human drew these, so they are confirmed cells rather than unsorted
+        new_cellstate = np.concatenate(
+            (np.full(self.nROIs, curation.CELL, dtype=curation.DTYPE),
+             self.parent.cellstate))
+        curation.save(self.parent.basename, new_cellstate)
 
         # Save fluorescence traces
         Fcell = np.concatenate((self.Fcell, self.parent.Fcell), axis=0)

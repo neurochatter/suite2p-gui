@@ -10,6 +10,7 @@ from qtpy.QtWidgets import QDialog, QLabel, QPushButton, QMessageBox, QFileDialo
 
 from . import masks
 from .. import classification
+from .. import curation
 
 
 def make_buttons(parent, b0):
@@ -146,7 +147,6 @@ def load_data(parent, keys, trainfiles):
                           ': stat.npy is not the same length as iscell.npy')
                 else:
                     # add iscell and stat to classifier
-                    print('\t' + fname + ' was added to classifier')
                     iscell = iscells[:, 0].astype(np.float32)
                     stats = np.reshape(
                         np.array([
@@ -154,8 +154,23 @@ def load_data(parent, keys, trainfiles):
                             for j in range(len(stat))
                             for k in parent.default_keys
                         ]), (len(stat), -1))
-                    train_stats = np.concatenate((train_stats, stats), axis=0)
-                    train_iscell = np.concatenate((train_iscell, iscell), axis=0)
+                    # only ROIs a human actually confirmed are training data.
+                    # a dataset with no cellstate.npy predates curation states,
+                    # so its iscell column is taken at face value as before
+                    if os.path.isfile(curation.path(basename)):
+                        confirmed = (curation.load(basename, ncells) !=
+                                     curation.UNSORTED)
+                        if not confirmed.any():
+                            print('\t' + fname + ': no confirmed ROIs, skipped')
+                            continue
+                    else:
+                        confirmed = np.ones(ncells, bool)
+                    print('\t%s: %d of %d ROIs added to classifier' %
+                          (fname, int(confirmed.sum()), ncells))
+                    train_stats = np.concatenate((train_stats, stats[confirmed]),
+                                                 axis=0)
+                    train_iscell = np.concatenate((train_iscell, iscell[confirmed]),
+                                                  axis=0)
                     trainfiles_good.append(fname)
     if len(trainfiles_good) > 0:
         classfile, saved = save(parent, train_stats, train_iscell, keys)
@@ -185,22 +200,32 @@ def add_to(parent):
         'Current classifier is ' + cfile + '. Add to this classifier?',
         QMessageBox.Yes | QMessageBox.No)
     if dm == QMessageBox.Yes:
+        # unsorted ROIs carry the classifier's own guess, so feeding them back
+        # would just reinforce it -- train on the confirmed ones only
+        confirmed = parent.cellstate != curation.UNSORTED
+        if not confirmed.any():
+            QMessageBox.information(
+                parent, 'Nothing to add',
+                'No ROIs in this dataset have been confirmed as cell or not '
+                'cell yet, so there is nothing to add to the classifier.')
+            return
         stats = np.reshape(
             np.array([
                 parent.stat[j][k]
                 for j in range(len(parent.stat))
                 for k in parent.model.keys
             ]), (len(parent.stat), -1))
-        parent.model.stats = np.concatenate((parent.model.stats, stats), axis=0)
-        parent.model.iscell = np.concatenate((parent.model.iscell, parent.iscell),
-                                             axis=0)
+        parent.model.stats = np.concatenate((parent.model.stats, stats[confirmed]),
+                                            axis=0)
+        parent.model.iscell = np.concatenate(
+            (parent.model.iscell, parent.iscell[confirmed]), axis=0)
         save_model(parent.classfile, parent.model.stats, parent.model.iscell,
                    parent.model.keys)
         activate(parent, True)
         msg = QMessageBox.information(
             parent, 'Classifier saved and loaded',
-            'Current dataset added to classifier, and cell probabilities computed and in GUI'
-        )
+            '%d confirmed ROIs added to classifier, and cell probabilities '
+            'computed and in GUI' % int(confirmed.sum()))
 
 
 def save(parent, train_stats, train_iscell, keys):

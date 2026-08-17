@@ -10,6 +10,7 @@ from scipy import stats
 
 from . import masks, io
 from . import utils
+from .. import curation
 from ..detection.stats import roi_stats, median_pix
 from ..extraction.dcnv import oasis
 
@@ -45,7 +46,7 @@ def do_merge(parent):
 
 def merge_activity_masks(parent):
     print("merging activity... this may take some time")
-    i0 = int(1 - parent.iscell[parent.ichosen])
+    i0 = int(parent.roi_panel[parent.ichosen])
     ypix = np.zeros((0,), np.int32)
     xpix = np.zeros((0,), np.int32)
     lam = np.zeros((0,), np.float32)
@@ -167,6 +168,11 @@ def merge_activity_masks(parent):
     parent.Spks = np.concatenate((parent.Spks, spks), axis=0)
     iscell = np.array([parent.iscell[parent.ichosen]], dtype=bool)
     parent.iscell = np.concatenate((parent.iscell, iscell), axis=0)
+    # the merged ROI inherits the curation state of the one that was selected,
+    # and so lands in the same panel (i0)
+    parent.cellstate = np.append(parent.cellstate,
+                                 parent.cellstate[parent.ichosen])
+    parent.roi_panel = np.append(parent.roi_panel, i0)
     parent.probcell = np.append(parent.probcell, pmean)
     parent.probredcell = np.append(parent.probredcell, -1)
     parent.redcell = np.append(parent.redcell, False)
@@ -188,6 +194,8 @@ def merge_activity_masks(parent):
     for n in merged_cells:
         parent.stat[n]["inmerge"] = len(parent.stat) - 1
         parent.iscell[n] = False
+        parent.cellstate[n] = curation.NOTCELL
+        parent.roi_panel[n] = masks.panel_of(parent, n)
         masks.remove_roi(parent, n, i0)
     masks.add_roi(parent, len(parent.stat) - 1, i0)
     masks.redraw_masks(parent, ypix, xpix)
@@ -379,8 +387,15 @@ class LineEdit(QLineEdit):
 
 
 def apply(parent):
+    """ re-apply the classifier threshold to ROIs nobody has confirmed yet
+
+    confirmed cells and confirmed not-cells keep the label the human gave them;
+    only unsorted ROIs pick up the new provisional call.
+    """
     classval = float(parent.probedit.text())
     iscell = parent.probcell > classval
+    unsorted = parent.cellstate == curation.UNSORTED
+    iscell = np.where(unsorted, iscell, parent.iscell)
     masks.flip_for_class(parent, iscell)
     parent.update_plot()
     io.save_iscell(parent)

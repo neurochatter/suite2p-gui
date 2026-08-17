@@ -293,8 +293,8 @@ class VisWindow(QMainWindow):
         self.p1.addItem(self.img)
         # cells to plot
         if len(self.parent.imerge) == 1:
-            icell = self.parent.iscell[self.parent.imerge[0]]
-            self.cells = np.array((self.parent.iscell == icell).nonzero()).flatten()
+            state = self.parent.cellstate[self.parent.imerge[0]]
+            self.cells = np.flatnonzero(self.parent.cellstate == state)
         else:
             self.cells = np.array(self.parent.imerge).flatten()
         # compute spikes

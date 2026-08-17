@@ -10,6 +10,7 @@ from qtpy.QtWidgets import QFileDialog, QMessageBox
 
 from . import utils, masks, views, graphics, traces, classgui
 from .. import io
+from .. import curation
 
 
 def export_fig(parent):
@@ -84,8 +85,7 @@ def make_masks_and_enable_buttons(parent):
     M = masks.draw_masks(parent)
     masks.plot_masks(parent, M)
     print(f"time to draw and plot masks: {time.time() - tic : .4f} sec")
-    parent.lcell1.setText("%d" % (ncells - parent.iscell.sum()))
-    parent.lcell0.setText("%d" % (parent.iscell.sum()))
+    update_cell_counts(parent)
     graphics.init_range(parent)
     traces.plot_trace(parent)
     parent.xyrat = 1.0
@@ -95,10 +95,8 @@ def make_masks_and_enable_buttons(parent):
     else:
         parent.xyrat = parent.ops.get("aspect", 1.0)
 
-    parent.p1.setAspectLocked(lock=True, ratio=parent.xyrat)
-    parent.p2.setAspectLocked(lock=True, ratio=parent.xyrat)
-    #parent.p2.setXLink(parent.p1)
-    #parent.p2.setYLink(parent.p1)
+    for p in parent.panels:
+        p.setAspectLocked(lock=True, ratio=parent.xyrat)
     parent.loaded = True
     parent.mode_change(2)
     parent.show()
@@ -140,15 +138,14 @@ def enable_views_and_classifier(parent):
 
     #parent.applyclass.setStyleSheet(parent.styleUnpressed)
     #parent.applyclass.setEnabled(True)
-    b = 0
+    # open showing every panel, so the three curation classes are visible at once
     for btn in parent.sizebtns.buttons():
         btn.setStyleSheet(parent.styleUnpressed)
         btn.setEnabled(True)
-        if b == 0:
+        if btn.panel is None:
             btn.setChecked(True)
             btn.setStyleSheet(parent.stylePressed)
             btn.press(parent)
-        b += 1
     for b in range(3):
         if b == 0:
             parent.topbtns.button(b).setEnabled(True)
@@ -393,6 +390,10 @@ def load_to_GUI(parent, basename, procs):
         parent.redcell = redcell.astype("bool")
         parent.probredcell = probredcell
     parent.hasred = hasred
+    # curation state lives beside iscell.npy; absent for anything processed
+    # before it existed, in which case every ROI starts unsorted
+    parent.cellstate = curation.load(basename, parent.iscell.size)
+    parent.iscell = curation.apply_to_iscell(parent.cellstate, parent.iscell)
     parent.notmerged = np.ones_like(parent.iscell).astype("bool")
     if "motion_corr" not in parent.stat[0]:
         mcorr = motion_correlation(Fcell, parent.xoff, parent.yoff)
@@ -483,6 +484,16 @@ def save_redcell(parent):
                        axis=1))
 
 
+def update_cell_counts(parent):
+    """ show how many ROIs are in each panel, on that panel's size button """
+    n = curation.counts(parent.cellstate)
+    for btn in parent.sizebtns.buttons():
+        if btn.panel is None:
+            btn.setText("%s (%d)" % (btn.base_text, parent.cellstate.size))
+        else:
+            btn.setText("%s (%d)" % (btn.base_text, n[masks.PANEL_STATES[btn.panel]]))
+
+
 def save_iscell(parent):
     np.save(
         parent.basename + "/iscell.npy",
@@ -494,8 +505,9 @@ def save_iscell(parent):
             axis=1,
         ),
     )
-    parent.lcell0.setText("%d" % (parent.iscell.sum()))
-    parent.lcell1.setText("%d" % (parent.iscell.size - parent.iscell.sum()))
+    # same notmerged filter, so the two files stay row-aligned
+    curation.save(parent.basename, parent.cellstate[parent.notmerged])
+    update_cell_counts(parent)
 
 
 def save_mat(parent):
@@ -505,7 +517,8 @@ def save_mat(parent):
     redcell = np.concatenate(
         (np.expand_dims(parent.redcell, axis=1), np.expand_dims(parent.probredcell, axis=1)), axis=1)
     ops = {**parent.ops, "save_path": parent.basename}
-    io.save_mat(ops, parent.stat, parent.Fcell, parent.Fneu, parent.Spks, iscell, redcell)
+    io.save_mat(ops, parent.stat, parent.Fcell, parent.Fneu, parent.Spks, iscell,
+                redcell, cellstate=parent.cellstate)
 
 
 def save_merge(parent):
@@ -526,9 +539,9 @@ def save_merge(parent):
     iscell = np.concatenate(
         (parent.iscell[:, np.newaxis], parent.probcell[:, np.newaxis]), axis=1)
     np.save(os.path.join(parent.basename, "iscell.npy"), iscell)
+    curation.save(parent.basename, parent.cellstate)
 
-    parent.lcell0.setText("%d" % (parent.iscell.sum()))
-    parent.lcell1.setText("%d" % (parent.iscell.size - parent.iscell.sum()))
+    update_cell_counts(parent)
     parent.notmerged = np.ones(parent.iscell.size, "bool")
 
 

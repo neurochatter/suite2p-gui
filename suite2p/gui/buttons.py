@@ -5,6 +5,9 @@ import numpy as np
 from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QPushButton, QButtonGroup, QLabel, QLineEdit
 
+from . import masks
+from .. import curation
+
 
 def make_selection(parent):
     """ buttons to draw a square on view """
@@ -36,27 +39,24 @@ def make_selection(parent):
     parent.l0.addWidget(parent.topedit, 0, 11, 1, 1)
 
 
+# one button to isolate each panel, plus one to show them all
+SIZEBTNS = [(" " + curation.PANEL_LABELS[s], i)
+            for i, s in enumerate(masks.PANEL_STATES)] + [(" all", None)]
+
+
 # minimize view
 def make_cellnotcell(parent):
-    """ buttons for cell / not cell views at top """
-    # number of ROIs in each image
-    parent.lcell0 = QLabel("")
-    parent.lcell0.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
-    parent.l0.addWidget(parent.lcell0, 0, 12, 1, 2)
-    parent.lcell1 = QLabel("")
-    parent.l0.addWidget(parent.lcell1, 0, 20, 1, 2)
-
+    """ buttons to isolate one ROI panel, each labelled with its ROI count """
     parent.sizebtns = QButtonGroup(parent)
-    b = 0
-    labels = [" cells", " both", " not cells"]
-    for l in labels:
-        btn = SizeButton(b, l, parent)
+    for b, (label, panel) in enumerate(SIZEBTNS):
+        btn = SizeButton(b, label, parent)
+        btn.panel = panel
+        btn.base_text = label
         parent.sizebtns.addButton(btn, b)
-        parent.l0.addWidget(btn, 0, 14 + 2 * b, 1, 2)
+        parent.l0.addWidget(btn, 0, 12 + 2 * b, 1, 2)
         btn.setEnabled(False)
-        if b == 1:
+        if panel is None:
             btn.setChecked(True)
-        b += 1
     parent.sizebtns.setExclusive(True)
 
 
@@ -97,12 +97,12 @@ class QuadButton(QPushButton):
         self.yrange = np.array([self.ypos - .15, self.ypos + 1.15
                                ]) * parent.ops["Ly"] / 3
         # change the zoom
-        parent.p1.setXRange(self.xrange[0], self.xrange[1])
-        parent.p1.setYRange(self.yrange[0], self.yrange[1])
-        parent.p2.setXRange(self.xrange[0], self.xrange[1])
-        parent.p2.setYRange(self.yrange[0], self.yrange[1])
-        parent.p2.setXLink("plot1")
-        parent.p2.setYLink("plot1")
+        for i, p in enumerate(parent.panels):
+            p.setXRange(self.xrange[0], self.xrange[1])
+            p.setYRange(self.yrange[0], self.yrange[1])
+            if i > 0:
+                p.setXLink("plot1")
+                p.setYLink("plot1")
         parent.show()
 
 
@@ -121,25 +121,24 @@ class SizeButton(QPushButton):
         self.show()
 
     def press(self, parent):
-        bid = self.bid
         ts = 100
-        if bid == 0:
-            parent.p2.linkView(parent.p2.XAxis, view=None)
-            parent.p2.linkView(parent.p2.YAxis, view=None)
-            parent.win.ci.layout.setColumnStretchFactor(0, ts)
-            parent.win.ci.layout.setColumnStretchFactor(1, 0)
-        elif bid == 1:
-            parent.win.ci.layout.setColumnStretchFactor(0, ts)
-            parent.win.ci.layout.setColumnStretchFactor(1, ts)
-            parent.p2.setXLink("plot1")
-            parent.p2.setYLink("plot1")
-        elif bid == 2:
-            parent.p2.linkView(parent.p2.XAxis, view=None)
-            parent.p2.linkView(parent.p2.YAxis, view=None)
-            parent.win.ci.layout.setColumnStretchFactor(0, 0)
-            parent.win.ci.layout.setColumnStretchFactor(1, ts)
-        # only enable selection buttons when not in "both" view
-        if bid != 1:
+        layout = parent.win.ci.layout
+        for i, p in enumerate(parent.panels):
+            # a hidden panel must not drag the shared view range around
+            if self.panel is None or i == self.panel:
+                layout.setColumnStretchFactor(i, ts)
+            else:
+                layout.setColumnStretchFactor(i, 0)
+            if i == 0:
+                continue
+            if self.panel is None:
+                p.setXLink("plot1")
+                p.setYLink("plot1")
+            else:
+                p.linkView(p.XAxis, view=None)
+                p.linkView(p.YAxis, view=None)
+        # only enable selection buttons when a single panel is shown
+        if self.panel is not None:
             if parent.ops_plot["color"] != 0:
                 for btn in parent.topbtns.buttons():
                     btn.setEnabled(True)
@@ -170,7 +169,7 @@ class TopButton(QPushButton):
 
     def press(self, parent):
         bid = self.bid
-        if not parent.sizebtns.button(1).isChecked():
+        if parent.active_panel() is not None:
             if parent.ops_plot["color"] == 0:
                 for b in [1, 2]:
                     parent.topbtns.button(b).setEnabled(False)
@@ -188,29 +187,17 @@ class TopButton(QPushButton):
     def top_selection(self, parent):
         bid = self.bid
         parent.ROI_remove()
-        draw = False
         ncells = len(parent.stat)
         icells = np.minimum(ncells, parent.ntop)
-        if bid == 1:
-            top = True
-        elif bid == 2:
-            top = False
-        if parent.sizebtns.button(0).isChecked():
-            wplot = 0
-            draw = True
-        elif parent.sizebtns.button(2).isChecked():
-            wplot = 1
-            draw = True
-        if draw:
+        top = bid == 1
+        wplot = parent.active_panel()
+        if wplot is not None:
             if parent.ops_plot["color"] != 0:
                 c = parent.ops_plot["color"]
                 istat = parent.colors["istat"][c]
-                if wplot == 0:
-                    icell = np.array(parent.iscell.nonzero()).flatten()
-                    istat = istat[parent.iscell]
-                else:
-                    icell = np.array((~parent.iscell).nonzero()).flatten()
-                    istat = istat[~parent.iscell]
+                inpanel = parent.roi_panel == wplot
+                icell = np.flatnonzero(inpanel)
+                istat = istat[inpanel]
                 inds = istat.argsort()
                 if top:
                     inds = inds[-icells:]
