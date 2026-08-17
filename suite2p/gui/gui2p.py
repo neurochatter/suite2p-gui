@@ -160,7 +160,8 @@ class MainWindow(QMainWindow):
         # ------ CELL STATS / ROI SELECTION --------
         # which stats
         self.stats_to_show = [
-            "med", "npix_norm", "skew", "compact", "snr", "aspect_ratio"
+            "med", "npix_norm", "skew", "compact", "snr", "aspect_ratio",
+            "motion_corr"
         ]
         lilfont = QtGui.QFont("Arial", 8)
         qlabel = QLabel(self)
