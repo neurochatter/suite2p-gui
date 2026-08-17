@@ -6,6 +6,18 @@ from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QLabel, QComboBox, QPushButton, QLineEdit, QCheckBox
 
 
+def rescale_to(x, ref):
+    """ center x on ref's mean and scale it to ref's range
+
+        lets a registration offset trace, in pixels, overlay legibly on a
+        fluorescence trace without rescaling the y axis
+    """
+    xrange = np.ptp(x)
+    if xrange == 0:
+        return np.full(x.shape, ref.mean(), dtype=float)
+    return (x - x.mean()) / xrange * np.ptp(ref) + ref.mean()
+
+
 def plot_trace(parent):
     parent.p3.clear()
     ax = parent.p3.getAxis("left")
@@ -25,6 +37,12 @@ def plot_trace(parent):
         #agus
         sp *= fmax - fmin
         #sp += fmin*0.95
+        if parent.motionOn:
+            # offsets share the neuropil's band so they stay legible beside the
+            # traces, falling back to the cell trace where neuropil is flat
+            ref = fneu if np.ptp(fneu) > 0 else f
+            parent.p3.plot(parent.trange, rescale_to(parent.xoff, ref), pen="y")
+            parent.p3.plot(parent.trange, rescale_to(parent.yoff, ref), pen="g")
         if parent.tracesOn:
             parent.p3.plot(parent.trange, f, pen="c")
         if parent.neuropilOn:
@@ -147,8 +165,7 @@ def make_buttons(parent, b0):
     parent.checkBoxd = QCheckBox("deconv [N]")
     parent.checkBoxd.setStyleSheet("color: white;")
     parent.checkBoxd.toggled.connect(lambda: deconv_on(parent))
-    parent.deconvOn = True
-    parent.checkBoxd.toggle()
+    parent.deconvOn = False
     parent.l0.addWidget(parent.checkBoxd, b0, 3, 1, 2)
     # neuropil CHECKBOX
     parent.l0.setVerticalSpacing(4)
@@ -166,6 +183,14 @@ def make_buttons(parent, b0):
     parent.tracesOn = True
     parent.checkBoxt.toggle()
     parent.l0.addWidget(parent.checkBoxt, b0, 7, 1, 2)
+    # registration offset CHECKBOX
+    parent.l0.setVerticalSpacing(4)
+    parent.checkBoxm = QCheckBox("motion corr. [Z]")
+    parent.checkBoxm.setStyleSheet("color: yellow;")
+    parent.checkBoxm.toggled.connect(lambda: motion_on(parent))
+    parent.motionOn = True
+    parent.checkBoxm.toggle()
+    parent.l0.addWidget(parent.checkBoxm, b0, 9, 1, 2)
     return b0
 
 
@@ -235,6 +260,18 @@ def traces_on(parent):
             parent.tracesOn = True
         else:
             parent.tracesOn = False
+        plot_trace(parent)
+        parent.win.show()
+        parent.show()
+
+
+def motion_on(parent):
+    state = parent.checkBoxm.isChecked()
+    if parent.loaded:
+        if state:
+            parent.motionOn = True
+        else:
+            parent.motionOn = False
         plot_trace(parent)
         parent.win.show()
         parent.show()

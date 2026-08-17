@@ -342,6 +342,8 @@ class MainWindow(QMainWindow):
                     self.checkBoxn.toggle()
                 elif event.key() == QtCore.Qt.Key_V:
                     self.checkBoxt.toggle()
+                elif event.key() == QtCore.Qt.Key_Z:
+                    self.checkBoxm.toggle()
                 #
                 elif event.key() == QtCore.Qt.Key_A:
                     self.colorbtns.button(0).setChecked(True)
