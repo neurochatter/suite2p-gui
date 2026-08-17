@@ -350,6 +350,25 @@ def registration_offsets(ops, nframes):
     return xoff, yoff
 
 
+def motion_correlation(F, xoff, yoff):
+    """ per-ROI |pearson r| against the x and y offsets, whichever is larger
+
+        high values flag ROIs whose fluorescence tracks brain motion rather
+        than activity, which is otherwise easy to mistake for real signal
+    """
+    out = np.zeros(F.shape[0])
+    Fc = F - F.mean(axis=1, keepdims=True)
+    Fnorm = np.linalg.norm(Fc, axis=1)
+    Fnorm[Fnorm == 0] = 1
+    for off in (xoff, yoff):
+        o = off - off.mean()
+        onorm = np.linalg.norm(o)
+        if onorm == 0:
+            continue
+        out = np.maximum(out, np.abs(Fc @ o) / (Fnorm * onorm))
+    return out
+
+
 def load_to_GUI(parent, basename, procs):
     stat, ops, Fcell, Fneu, Spks, iscell, probcell, redcell, probredcell, hasred = procs
     parent.basename = basename
@@ -375,6 +394,10 @@ def load_to_GUI(parent, basename, procs):
         parent.probredcell = probredcell
     parent.hasred = hasred
     parent.notmerged = np.ones_like(parent.iscell).astype("bool")
+    if "motion_corr" not in parent.stat[0]:
+        mcorr = motion_correlation(Fcell, parent.xoff, parent.yoff)
+        for n in range(len(parent.stat)):
+            parent.stat[n]["motion_corr"] = mcorr[n]
     for n in range(len(parent.stat)):
         if parent.hasred:
             parent.stat[n]["chan2_prob"] = parent.probredcell[n]
