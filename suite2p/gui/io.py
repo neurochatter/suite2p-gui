@@ -331,6 +331,25 @@ def load_proc(parent):
         load_again(parent, Text)
 
 
+def registration_offsets(ops, nframes):
+    """ rigid x/y registration offsets as float arrays of length nframes
+
+        falls back to zeros when reg_outputs.npy was not found, or when the
+        offsets do not span the traces -- which is the case for combined
+        multi-plane folders, where ops carries one plane's offsets only
+    """
+    if "xoff" not in ops or "yoff" not in ops:
+        print("no xoff/yoff in ops, motion traces will be flat")
+        return np.zeros(nframes), np.zeros(nframes)
+    xoff = np.asarray(ops["xoff"], dtype=float)
+    yoff = np.asarray(ops["yoff"], dtype=float)
+    if xoff.size != nframes or yoff.size != nframes:
+        print("registration offsets (%d) do not match trace length (%d)" %
+              (xoff.size, nframes))
+        return np.zeros(nframes), np.zeros(nframes)
+    return xoff, yoff
+
+
 def load_to_GUI(parent, basename, procs):
     stat, ops, Fcell, Fneu, Spks, iscell, probcell, redcell, probredcell, hasred = procs
     parent.basename = basename
@@ -339,6 +358,7 @@ def load_to_GUI(parent, basename, procs):
     parent.Fcell = Fcell
     parent.Fneu = Fneu
     parent.Spks = Spks
+    parent.xoff, parent.yoff = registration_offsets(ops, Fcell.shape[1])
     # Handle both 1D and 2D iscell formats
     if iscell.ndim == 2:
         parent.iscell = iscell[:, 0].astype("bool")
