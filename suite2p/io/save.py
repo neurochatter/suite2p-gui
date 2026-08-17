@@ -8,11 +8,14 @@ from datetime import datetime
 import scipy
 import pathlib
 import logging 
+
+from .. import curation
+
 logger = logging.getLogger(__name__)
 
 
 def save_mat(ops, stat, F, Fneu, spks, iscell, redcell,
-             F_chan2=None, Fneu_chan2=None):
+             F_chan2=None, Fneu_chan2=None, cellstate=None):
     """
     Save Suite2p results to a MATLAB .mat file.
 
@@ -37,6 +40,9 @@ def save_mat(ops, stat, F, Fneu, spks, iscell, redcell,
         binary label and probability.
     redcell : numpy.ndarray
         Red channel cell classification array, or None.
+    cellstate : numpy.ndarray, optional
+        Three-state curation label per ROI (see suite2p.curation). Defaults to
+        all-unsorted when not given.
     F_chan2 : numpy.ndarray, optional
         Second channel fluorescence traces of shape (n_cells, n_frames).
     Fneu_chan2 : numpy.ndarray, optional
@@ -77,6 +83,8 @@ def save_mat(ops, stat, F, Fneu, spks, iscell, redcell,
     if iscell is None:
         logger.warning("iscell is None, replacing with empty array")
         iscell = np.array([])
+    if cellstate is None:
+        cellstate = curation.default(len(iscell))
 
     if F_chan2 is None:
         scipy.io.savemat(
@@ -87,6 +95,7 @@ def save_mat(ops, stat, F, Fneu, spks, iscell, redcell,
                 "Fneu": Fneu,
                 "spks": spks,
                 "iscell": iscell,
+                "cellstate": cellstate,
                 "redcell": redcell
             })
     else:
@@ -98,6 +107,7 @@ def save_mat(ops, stat, F, Fneu, spks, iscell, redcell,
                 "Fneu": Fneu,
                 "spks": spks,
                 "iscell": iscell,
+                "cellstate": cellstate,
                 "redcell": redcell,
                 "F_chan2": F_chan2,
                 "Fneu_chan2": Fneu_chan2
@@ -281,6 +291,7 @@ def combined(save_folder, save=True):
         Fneu0 = np.load(os.path.join(fpath, "Fneu.npy"))
         spks0 = np.load(os.path.join(fpath, "spks.npy"))
         iscell0 = np.load(os.path.join(fpath, "iscell.npy"))
+        cellstate0 = curation.load(fpath, iscell0.shape[0])
         if os.path.isfile(os.path.join(fpath, "redcell.npy")):
             redcell0 = np.load(os.path.join(fpath, "redcell.npy"))
             hasred = True
@@ -297,12 +308,14 @@ def combined(save_folder, save=True):
             Fneu0 = np.concatenate((Fneu0, fcat), axis=1)
         if ii == 0:
             F, Fneu, spks, stat, iscell, redcell = F0, Fneu0, spks0, stat0, iscell0, redcell0
+            cellstate = cellstate0
         else:
             F = np.concatenate((F, F0))
             Fneu = np.concatenate((Fneu, Fneu0))
             spks = np.concatenate((spks, spks0))
             stat = np.concatenate((stat, stat0))
             iscell = np.concatenate((iscell, iscell0))
+            cellstate = np.concatenate((cellstate, cellstate0))
             if hasred:
                 redcell = np.concatenate((redcell, redcell0))
         ii += 1
@@ -331,6 +344,7 @@ def combined(save_folder, save=True):
 
     # need to save iscell regardless (required for GUI function)
     np.save(os.path.join(fpath, "iscell.npy"), iscell)
+    curation.save(fpath, cellstate)
     if hasred:
         np.save(os.path.join(fpath, "redcell.npy"), redcell)
     else:
@@ -347,7 +361,8 @@ def combined(save_folder, save=True):
         # save as matlab file
         if settings["io"]["save_mat"]:
             matpath = os.path.join(db["save_path"], "Fall.mat")
-            save_mat(db, stat, F, Fneu, spks, iscell, redcell)
+            save_mat(db, stat, F, Fneu, spks, iscell, redcell,
+                     cellstate=cellstate)
 
     return (stat, db, settings, F, Fneu, spks, 
             iscell[:,0], iscell[:,1], 

@@ -13,6 +13,8 @@ import numpy as np
 import scipy
 from natsort import natsorted
 
+from .. import curation
+
 logger = logging.getLogger(__name__)
 
 
@@ -433,6 +435,7 @@ def save_nwb(save_folder):
         for iplane, (settings, db) in enumerate(zip(settings1, dbs)):
             if iplane == 0:
                 iscell = np.load(os.path.join(plane_folders[iplane], "iscell.npy"))
+                cellstate = curation.load(plane_folders[iplane], len(iscell))
                 for fstr in file_strs:
                     traces.append(np.load(os.path.join(plane_folders[iplane], fstr)))
                 if nchannels > 1:
@@ -441,11 +444,13 @@ def save_nwb(save_folder):
                             np.load(plane_folders[iplane].joinpath(fstr)))
                 PlaneCellsIdx = iplane * np.ones(len(iscell))
             else:
-                iscell = np.append(
-                    iscell,
-                    np.load(os.path.join(plane_folders[iplane], "iscell.npy")),
+                iscell0 = np.load(os.path.join(plane_folders[iplane], "iscell.npy"))
+                cellstate = np.append(
+                    cellstate,
+                    curation.load(plane_folders[iplane], len(iscell0)),
                     axis=0,
                 )
+                iscell = np.append(iscell, iscell0, axis=0)
                 for i, fstr in enumerate(file_strs):
                     trace = np.load(os.path.join(plane_folders[iplane], fstr))
                     if trace.shape[1] < Nfr:
@@ -481,6 +486,8 @@ def save_nwb(save_folder):
                     ps.add_roi(pixel_mask=pixel_mask.T)
 
         ps.add_column("iscell", "two columns - iscell & probcell", iscell)
+        ps.add_column("cellstate",
+                      "curation state - 0 unsorted, 1 cell, 2 not cell", cellstate)
 
         rt_region = []
         for iplane, settings in enumerate(settings1):

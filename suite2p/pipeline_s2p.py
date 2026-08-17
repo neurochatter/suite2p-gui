@@ -16,7 +16,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-from . import extraction, registration, detection, classification, default_settings, default_db
+from . import extraction, registration, detection, classification, curation, default_settings, default_db
 from .registration import zalign
 
 def pipeline(save_path, f_reg, f_raw=None, f_reg_chan2=None, f_raw_chan2=None,
@@ -239,6 +239,8 @@ def pipeline(save_path, f_reg, f_raw=None, f_reg_chan2=None, f_raw_chan2=None,
     else:
         iscell = np.zeros((0, 2))
     np.save(os.path.join(save_path, "iscell.npy"), iscell)
+    # nobody has reviewed these yet, so every ROI starts unsorted
+    curation.save(save_path, curation.default(len(iscell)))
     plane_times["classification"] = time.time() - t11
 
     plane_runtime = time.time() - t1
