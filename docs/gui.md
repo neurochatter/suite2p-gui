@@ -117,6 +117,7 @@ vice versa this will overwrite the rastermap colors.
 - Up Key = confirm selected ROI(s) as cells
 - Down Key = confirm selected ROI(s) as NOT cells
 - Backspace = send selected ROI(s) back to unsorted
+- Ctrl+Z = undo the last curation edit, by hand or in bulk
 - Alt+Enter = merge selected ROIs
 
 * note you can also ask the GUI to auto-suggest merges with the Merge>Auto-suggest merges window \*
@@ -197,14 +198,12 @@ before you start. The line above the button is a live count of what the
 current cutoffs would do (`cell, not cell, left`), so you can dial the band
 in before committing.
 
-Note that a bulk sort marks ROIs as confirmed, which means they are used as
-classifier training data like any other confirmed ROI. Since those labels
-came from the classifier, adding a bulk-sorted dataset back to the same
-classifier reinforces what it already believes. Hand-check the results
-first, or add only datasets you sorted by hand.
+A bulk-sorted ROI is a confirmed ROI: once you have reviewed it, it counts
+as training data exactly like one you sorted by hand, and nothing
+distinguishes the two.
 
-There is no undo yet. Widening the band afterwards does not put ROIs back:
-send them back individually with backspace, or reload the dataset.
+If the cutoffs turn out to be wrong, Ctrl+Z takes the whole sort back in one
+go. Backspace sends individual ROIs back to *unsorted*.
 
 ### Adding data to a classifier
 

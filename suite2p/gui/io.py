@@ -395,6 +395,7 @@ def load_to_GUI(parent, basename, procs):
     # before it existed, in which case every ROI starts unsorted
     parent.cellstate = curation.load(basename, parent.iscell.size)
     parent.iscell = curation.apply_to_iscell(parent.cellstate, parent.iscell)
+    masks.clear_undo(parent)
     parent.notmerged = np.ones_like(parent.iscell).astype("bool")
     if "motion_corr" not in parent.stat[0]:
         mcorr = motion_correlation(Fcell, parent.xoff, parent.yoff)

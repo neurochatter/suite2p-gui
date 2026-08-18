@@ -189,6 +189,59 @@ def assign_state(parent, n, state):
         parent.iscell[n] = False
 
 
+# how many curation edits can be taken back. an entry is a whole-array
+# snapshot rather than a diff, which is what makes a hand edit and a bulk sort
+# the same kind of thing to undo; at one int8 + one bool per ROI it is cheap
+# enough that the depth does not matter
+UNDO_DEPTH = 50
+
+
+def clear_undo(parent):
+    """ drop the undo history, e.g. when a different dataset is loaded """
+    parent.undostack = []
+    parent.undoCuration.setEnabled(False)
+
+
+def record_undo(parent, what):
+    """ snapshot the curation state, to be called just before changing it
+
+    `what` is the description shown in the menu, so it reads as the edit that
+    Ctrl+Z would take back.
+    """
+    parent.undostack.append((what, parent.cellstate.copy(), parent.iscell.copy()))
+    del parent.undostack[:-UNDO_DEPTH]
+    parent.undoCuration.setText("&Undo %s" % what)
+    parent.undoCuration.setEnabled(True)
+
+
+def undo(parent):
+    """ put the curation state back the way the last edit found it
+
+    merging ROIs and drawing new ones change how many ROIs there are, so
+    snapshots taken before that no longer line up with the current arrays.
+    Rather than try to translate them, the history is dropped.
+    """
+    if parent.undostack and parent.undostack[-1][1].size != parent.cellstate.size:
+        clear_undo(parent)
+    if not parent.undostack:
+        print("nothing to undo")
+        parent.undoCuration.setEnabled(False)
+        return None
+    what, cellstate, iscell = parent.undostack.pop()
+    parent.cellstate = cellstate
+    parent.iscell = iscell
+    init_masks(parent)
+    parent.update_plot()
+    io.save_iscell(parent)
+    print("undo: %s" % what)
+    if parent.undostack:
+        parent.undoCuration.setText("&Undo %s" % parent.undostack[-1][0])
+    else:
+        parent.undoCuration.setText("&Undo curation")
+        parent.undoCuration.setEnabled(False)
+    return what
+
+
 def apply_cellstate(parent, cellstate):
     """ install a curation state for every ROI at once and rebuild the panels
 
@@ -209,6 +262,7 @@ def apply_cellstate(parent, cellstate):
     nchanged = int((cellstate != parent.cellstate).sum())
     if nchanged == 0:
         return 0
+    record_undo(parent, "bulk sort of %d ROIs" % nchanged)
     parent.cellstate = cellstate
     parent.iscell = curation.apply_to_iscell(cellstate, parent.iscell)
     init_masks(parent)
@@ -223,6 +277,10 @@ def step_state(parent, step):
 
 def set_state(parent, state):
     """ curate the selected ROIs as `state` and move them into its panel """
+    # a keypress that changes nothing must not bury the last real edit
+    if any(parent.cellstate[n] != state for n in parent.imerge):
+        record_undo(parent, "%d ROI(s) -> %s" % (len(parent.imerge),
+                                                 curation.STATE_NAMES[state]))
     parent.iflip = parent.ichosen
     for n in parent.imerge:
         assign_state(parent, n, state)

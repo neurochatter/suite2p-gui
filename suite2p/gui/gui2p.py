@@ -49,6 +49,8 @@ class MainWindow(QMainWindow):
                               "color:gray;}")
         self.setStyleSheet(utils.stylesheet())
         self.loaded = False
+        # snapshots of curation state, most recent last; see masks.record_undo
+        self.undostack = []
         self.ops_plot = []
 
         
@@ -74,6 +76,7 @@ class MainWindow(QMainWindow):
         menus.visualizations(self)
         menus.registration(self)
         menus.mergebar(self)
+        menus.curation(self)
         menus.plugins(self)
 
         self.boldfont = QtGui.QFont("Arial", 10, QtGui.QFont.Bold)

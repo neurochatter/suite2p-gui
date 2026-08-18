@@ -5,7 +5,7 @@ from qtpy import QtGui
 from qtpy.QtWidgets import QAction, QMenu
 from importlib.metadata import entry_points
 
-from . import reggui, drawroi, merge, io, rungui, visualize, classgui
+from . import reggui, drawroi, merge, io, rungui, visualize, classgui, masks
 from suite2p.io.nwb import save_nwb
 from suite2p.io.utils import get_suite2p_path
 
@@ -159,6 +159,20 @@ def mergebar(parent):
     parent.saveMerge.setEnabled(False)
     merge_menu.addAction(parent.sugMerge)
     merge_menu.addAction(parent.saveMerge)
+
+
+def curation(parent):
+    # curation menuBar
+    main_menu = parent.menuBar()
+    cur_menu = main_menu.addMenu("&Curation")
+    # the keypress handler ignores anything held with Ctrl, so undo is bound
+    # here as an action rather than in MainWindow.keyPressEvent
+    parent.undoCuration = QAction("&Undo curation", parent)
+    parent.undoCuration.setShortcut("Ctrl+Z")
+    parent.undoCuration.triggered.connect(lambda: masks.undo(parent))
+    parent.undoCuration.setEnabled(False)
+    parent.addAction(parent.undoCuration)
+    cur_menu.addAction(parent.undoCuration)
 
 
 def plugins(parent):
