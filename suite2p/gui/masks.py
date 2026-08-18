@@ -7,7 +7,8 @@ import matplotlib.cm
 import numpy as np
 import pyqtgraph as pg
 from qtpy import QtGui, QtCore
-from qtpy.QtWidgets import QPushButton, QButtonGroup, QLabel, QComboBox, QLineEdit
+from qtpy.QtWidgets import (QPushButton, QButtonGroup, QLabel, QComboBox, QLineEdit,
+                            QWidget, QHBoxLayout)
 from matplotlib.colors import hsv_to_rgb
 
 import suite2p.gui.merge
@@ -111,11 +112,8 @@ def cmap_change(parent):
     parent.ops_plot["colormap"] = parent.CmapChooser.itemText(index)
     if parent.loaded:
         print("colormap changed to %s, loading..." % parent.ops_plot["colormap"])
-        istat = parent.colors["istat"]
-        for c in range(1, istat.shape[0]):
-            parent.colors["cols"][c] = istat_transform(istat[c],
-                                                       parent.ops_plot["colormap"])
-            rgb_masks(parent, parent.colors["cols"][c], c)
+        for c in range(1, len(parent.color_names)):
+            apply_color_range(parent, c)
         parent.colormat = draw_colorbar(parent.ops_plot["colormap"])
         parent.update_plot()
 
@@ -127,11 +125,73 @@ def hsv2rgb(cols):
     return cols
 
 
+# percentiles the automatic colour range falls back to when a caller has no
+# range of its own to offer
+AUTO_PCT = 2.0
+
+
+def set_color_stat(parent, c, raw, lo=None, hi=None, repaint=True, blank=None):
+    """ record the raw per-ROI statistic behind colour c, then draw it
+
+    Keeping the unnormalised values is what makes a manual range possible at
+    all: colors["istat"] has already been squashed to 0-1 by the time it is
+    stored, so rescaling has nothing to start from. `lo`/`hi` are the
+    automatic range -- what gets used when nothing is pinned -- and default
+    to a percentile clip. `blank` marks ROIs that get no colour at all,
+    and is kept with the colour so that re-ranging does not resurrect them.
+    """
+    raw = np.asarray(raw, np.float64).flatten()
+    parent.colors["raw"][c] = raw
+    parent.colors["blank"][c] = blank
+    if lo is None or hi is None:
+        lo, hi = np.percentile(raw, [AUTO_PCT, 100 - AUTO_PCT])
+    parent.colors["auto"][c] = [float(lo), float(hi)]
+    apply_color_range(parent, c, repaint=repaint)
+
+
+def color_range(parent, c):
+    """ (lo, hi) colour c is actually drawn with; a pinned bound wins """
+    lo, hi = parent.colors["auto"][c]
+    ulo, uhi = parent.colors["user"][c]
+    lo = lo if ulo is None else ulo
+    hi = hi if uhi is None else uhi
+    if not hi > lo:
+        # a constant statistic, or bounds that collapsed onto each other
+        hi = lo + 1e-6
+    return lo, hi
+
+
+def apply_color_range(parent, c, repaint=True):
+    """ re-map colour c's statistic through whatever range is in force """
+    lo, hi = color_range(parent, c)
+    istat = np.clip((parent.colors["raw"][c] - lo) / (hi - lo), 0, 1)
+    col = istat_transform(istat, parent.ops_plot["colormap"])
+    blank = parent.colors["blank"][c]
+    if blank is not None:
+        col[blank] = 0
+    parent.colors["istat"][c] = istat
+    parent.colors["cols"][c] = col
+    parent.colors["colorbar"][c] = [lo, (lo + hi) / 2, hi]
+    # the RGB stack does not exist until init_masks has run
+    if repaint and isinstance(parent.colors["RGB"], np.ndarray):
+        rgb_masks(parent, col, c)
+
+
 def make_colors(parent):
-    parent.colors["colorbar"] = []
     ncells = len(parent.stat)
-    parent.colors["cols"] = np.zeros((len(parent.color_names), ncells, 3), np.uint8)
-    parent.colors["istat"] = np.zeros((len(parent.color_names), ncells), np.float32)
+    ncolors = len(parent.color_names)
+    parent.colors["colorbar"] = [[0, 0.5, 1] for _ in range(ncolors)]
+    parent.colors["cols"] = np.zeros((ncolors, ncells, 3), np.uint8)
+    parent.colors["istat"] = np.zeros((ncolors, ncells), np.float32)
+    # float64: the colour transform rounds to 8 bits and a float32 statistic
+    # tips the odd ROI onto the other side of a rounding boundary
+    parent.colors["raw"] = np.zeros((ncolors, ncells), np.float64)
+    parent.colors["auto"] = [[0.0, 1.0] for _ in range(ncolors)]
+    parent.colors["blank"] = [None] * ncolors
+    # pinned ranges outlive a merge and a reload: they are in data units, and
+    # holding one file's scale while stepping through the next is the point
+    if len(parent.colors.get("user", [])) != ncolors:
+        parent.colors["user"] = [[None, None] for _ in range(ncolors)]
     np.random.seed(seed=0)
     allcols = np.random.random((ncells,))
     if "meanImg_chan2" in parent.ops:
@@ -145,36 +205,16 @@ def make_colors(parent):
     parent.colors["istat"][0] = parent.randcols
     parent.colors["cols"][0] = hsv2rgb(allcols)
 
-    b = 0
-    for names in parent.color_names[:-3]:
-        if b > 0:
-            istat = np.zeros((ncells, 1))
-            if b < len(parent.color_names) - 2:
-                if names in parent.stat[0]:
-                    for n in range(0, ncells):
-                        istat[n] = parent.stat[n][names]
-                istat1 = np.percentile(istat, 2)
-                istat99 = np.percentile(istat, 98)
-                parent.colors["colorbar"].append(
-                    [istat1, (istat99 - istat1) / 2 + istat1, istat99])
-                istat = istat - istat1
-                istat = istat / (istat99 - istat1)
-                istat = np.maximum(0, np.minimum(1, istat))
-            else:
-                istat = np.expand_dims(parent.probcell, axis=1)
-                parent.parent.colors["colorbar"].append([0.0, .5, 1.0])
-            col = istat_transform(istat, parent.ops_plot["colormap"])
-            parent.colors["cols"][b] = col
-            parent.colors["istat"][b] = istat.flatten()
-        else:
-            parent.colors["colorbar"].append([0, 0.5, 1])
-        b += 1
-    parent.colors["colorbar"].append([0, 0.5, 1])
-    parent.colors["colorbar"].append([0, 0.5, 1])
-    parent.colors["colorbar"].append([0, 0.5, 1])
-
-    #parent.ops_plot[4] = corrcols
-    #parent.cc = cc
+    # the stat-derived colours. init_masks has not built the RGB stack yet, so
+    # these only fill in the colour tables
+    for b, names in enumerate(parent.color_names[:-3]):
+        if b == 0:
+            continue
+        istat = np.zeros(ncells)
+        if names in parent.stat[0]:
+            for n in range(0, ncells):
+                istat[n] = parent.stat[n][names]
+        set_color_stat(parent, b, istat, repaint=False)
 
 
 def assign_state(parent, n, state):
@@ -315,22 +355,164 @@ def chan2_prob(parent):
         io.save_redcell(parent)
 
 
+# the left panel is this wide, so the colorbar may as well be. At 150 the bar
+# had two thirds of the room going spare while its three tick labels ran into
+# each other as soon as a statistic needed more than a couple of digits
+PANEL_WIDTH = 238
+
+
 def make_colorbar(parent, b0):
+    """ colorbar, its tick labels and its range boxes, from row b0
+
+    Returns the next free row. The ticks are plain QLabels rather than
+    pyqtgraph labels because only Qt can pin them to the ends of the bar:
+    a LabelItem centres itself in its third of the layout, which put the
+    lowest value a sixth of the way in and read as a tick for a value the
+    bar never reaches.
+    """
     colorbarW = pg.GraphicsLayoutWidget(parent)
-    colorbarW.setMaximumHeight(60)
-    colorbarW.setMaximumWidth(150)
-    colorbarW.ci.layout.setRowStretchFactor(0, 2)
+    colorbarW.setMaximumHeight(30)
+    colorbarW.setMaximumWidth(PANEL_WIDTH)
     colorbarW.ci.layout.setContentsMargins(0, 0, 0, 0)
     parent.l0.addWidget(colorbarW, b0, 0, 1, 2)
     parent.colorbar = pg.ImageItem()
-    cbar = colorbarW.addViewBox(row=0, col=0, colspan=3)
+    cbar = colorbarW.addViewBox(row=0, col=0)
     cbar.setMenuEnabled(False)
+    # no padding, so the image spans the widget exactly and the tick labels
+    # below line up with it; no mouse, so a stray scroll cannot zoom the bar
+    cbar.setDefaultPadding(0)
+    cbar.setMouseEnabled(x=False, y=False)
     cbar.addItem(parent.colorbar)
-    parent.clabel = [
-        colorbarW.addLabel("0.0", color=[255, 255, 255], row=1, col=0),
-        colorbarW.addLabel("0.5", color=[255, 255, 255], row=1, col=1),
-        colorbarW.addLabel("1.0", color=[255, 255, 255], row=1, col=2),
-    ]
+    b0 += 1
+
+    _, row = _panel_row(parent, b0)
+    parent.clabel = []
+    for text, align in (("0.0", QtCore.Qt.AlignLeft), ("0.5", QtCore.Qt.AlignHCenter),
+                        ("1.0", QtCore.Qt.AlignRight)):
+        label = QLabel(text)
+        label.setFont(QtGui.QFont("Arial", 8, QtGui.QFont.Bold))
+        label.setStyleSheet("color: white; font-weight: bold;")
+        label.setAlignment(align | QtCore.Qt.AlignVCenter)
+        row.addWidget(label, 1)
+        parent.clabel.append(label)
+    b0 += 1
+
+    b0 = make_range_edits(parent, b0)
+    return b0
+
+
+def _panel_row(parent, b0):
+    """ full-width container spanning both panel columns at row b0 """
+    holder = QWidget()
+    row = QHBoxLayout(holder)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(4)
+    holder.setMaximumWidth(PANEL_WIDTH)
+    parent.l0.addWidget(holder, b0, 0, 1, 2)
+    return holder, row
+
+
+def make_range_edits(parent, b0):
+    """ boxes that pin the colour scale, at row b0
+
+    Skew and friends are heavy-tailed enough that even a percentile clip
+    leaves most ROIs crowded into the bottom of the colormap, so the
+    automatic range is a starting point rather than an answer. Leave a box
+    empty to keep the automatic bound for that end -- the greyed number in
+    an empty box is what it currently is.
+    """
+    _, row = _panel_row(parent, b0)
+    caption = QLabel("range")
+    caption.setFont(QtGui.QFont("Arial", 8))
+    caption.setStyleSheet("color: white;")
+    row.addWidget(caption, 0)
+
+    parent.rangemin = _range_edit(parent)
+    parent.rangemax = _range_edit(parent)
+    row.addWidget(parent.rangemin, 1)
+    row.addWidget(parent.rangemax, 1)
+
+    parent.rangeauto = QPushButton("auto")
+    parent.rangeauto.setFont(QtGui.QFont("Arial", 8))
+    parent.rangeauto.setFixedWidth(42)
+    parent.rangeauto.setEnabled(False)
+    parent.rangeauto.clicked.connect(lambda: range_auto(parent))
+    row.addWidget(parent.rangeauto, 0)
+    return b0 + 1
+
+
+def _range_edit(parent):
+    edit = QLineEdit(parent)
+    edit.setFont(QtGui.QFont("Arial", 8))
+    edit.setAlignment(QtCore.Qt.AlignRight)
+    edit.setEnabled(False)
+    # hand focus back on enter, so the curation keys work again straight away
+    edit.returnPressed.connect(lambda: (range_changed(parent), parent.setFocus()))
+    return edit
+
+
+def _parse(text):
+    """ float in the box, or None for anything that is not one (blank = auto) """
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _fmt(v):
+    """ tick text: three significant figures, exponent only when it has to be.
+        Covers a correlation of -0.304 and a skew of 1.48e+04 alike, which
+        "%1.2f" did not -- it printed both as a wall of digits or as 0.00 """
+    return "%.3g" % v
+
+
+def range_changed(parent):
+    """ pin the current colour to the typed bounds; an empty box means auto """
+    bid = parent.ops_plot["color"]
+    if not parent.loaded or bid == 0:
+        return
+    lo = _parse(parent.rangemin.text())
+    hi = _parse(parent.rangemax.text())
+    if lo is not None and hi is not None and lo > hi:
+        # entered the wrong way round: swap rather than draw a dead scale, and
+        # write it back so the swap is visible instead of merely inferred
+        lo, hi = hi, lo
+        parent.rangemin.setText("%g" % lo)
+        parent.rangemax.setText("%g" % hi)
+    parent.colors["user"][bid] = [lo, hi]
+    apply_color_range(parent, bid)
+    parent.update_plot()
+
+
+def range_auto(parent):
+    """ drop both pinned bounds and go back to the automatic range """
+    bid = parent.ops_plot["color"]
+    if not parent.loaded or bid == 0:
+        return
+    parent.colors["user"][bid] = [None, None]
+    parent.rangemin.setText("")
+    parent.rangemax.setText("")
+    apply_color_range(parent, bid)
+    parent.update_plot()
+
+
+def sync_range_edits(parent):
+    """ show the current colour's range: pinned bounds as text, automatic ones
+        as placeholders, so which is which never has to be guessed """
+    bid = parent.ops_plot["color"]
+    auto = parent.colors.get("auto") or []
+    user = parent.colors.get("user") or []
+    on = bool(parent.loaded) and bid > 0 and bid < len(auto)
+    for edit, a, u in zip((parent.rangemin, parent.rangemax),
+                          auto[bid] if on else [0.0, 1.0],
+                          user[bid] if on else [None, None]):
+        edit.setEnabled(on)
+        edit.setPlaceholderText(_fmt(a) if on else "")
+        # only rewrite the box when it does not already say this number, so a
+        # redraw never reformats what is being typed
+        if _parse(edit.text()) != u:
+            edit.setText("" if u is None else "%g" % u)
+    parent.rangeauto.setEnabled(on)
 
 
 def init_masks(parent):
@@ -485,23 +667,9 @@ def chan2_masks(parent):
 
 def custom_masks(parent):
     c = 9
-    n = np.array(parent.imerge)
-    istat = parent.custom_mask
-    istat1 = np.percentile(istat, 1)
-    istat99 = np.percentile(istat, 99)
-    cl = [istat1, (istat99 - istat1) / 2 + istat1, istat99]
-    istat -= istat1
-    istat /= istat99 - istat1
-    istat = np.maximum(0, np.minimum(1, istat))
-
-    parent.colors["colorbar"][c] = cl
-    istat = istat / istat.max()
-    col = istat_transform(istat, parent.ops_plot["colormap"])
-
-    parent.colors["cols"][c] = col
-    parent.colors["istat"][c] = istat.flatten()
-
-    rgb_masks(parent, col, c)
+    istat = np.asarray(parent.custom_mask, np.float64)
+    lo, hi = np.percentile(istat, [1, 99])
+    set_color_stat(parent, c, istat, lo, hi)
 
 
 def smoothed_skew_masks(parent):
@@ -529,18 +697,9 @@ def smoothed_skew_masks(parent):
 
 def rastermap_masks(parent):
     c = 9
-    n = np.array(parent.imerge)
-    istat = parent.isort
-    # no 1D variable loaded -- leave blank
-    parent.colors["colorbar"][c] = ([0, istat.max() / 2, istat.max()])
-
-    istat = istat / istat.max()
-    col = istat_transform(istat, parent.ops_plot["colormap"])
-    col[parent.isort == -1] = 0
-    parent.colors["cols"][c] = col
-    parent.colors["istat"][c] = istat.flatten()
-
-    rgb_masks(parent, col, c)
+    istat = np.asarray(parent.isort, np.float64)
+    # ROIs rastermap left out get no colour at all
+    set_color_stat(parent, c, istat, 0, istat.max(), blank=parent.isort == -1)
 
 
 def beh_masks(parent):
@@ -553,19 +712,7 @@ def beh_masks(parent):
     snstd = (sn**2).mean()**0.5
     cc = np.dot(parent.Fbin, sn.T) / parent.Fbin.shape[-1] / (parent.Fstd * snstd)
     cc[n] = cc.mean()
-    istat = cc
-    inactive = False
-    istat_min = istat.min()
-    istat_max = istat.max()
-    istat = istat - istat.min()
-    istat = istat / istat.max()
-    col = istat_transform(istat, parent.ops_plot["colormap"])
-    parent.colors["cols"][c] = col
-    parent.colors["istat"][c] = istat.flatten()
-    parent.colors["colorbar"][c] = [
-        istat_min, (istat_max - istat_min) / 2 + istat_min, istat_max
-    ]
-    rgb_masks(parent, col, c)
+    set_color_stat(parent, c, cc, cc.min(), cc.max())
 
 
 def corr_masks(parent):
@@ -575,18 +722,7 @@ def corr_masks(parent):
     snstd = (sn**2).mean()**0.5
     cc = np.dot(parent.Fbin, sn.T) / parent.Fbin.shape[-1] / (parent.Fstd * snstd)
     cc[n] = cc.mean()
-    istat = cc
-    parent.colors["colorbar"][c] = [
-        istat.min(), (istat.max() - istat.min()) / 2 + istat.min(),
-        istat.max()
-    ]
-    istat = istat - istat.min()
-    istat = istat / istat.max()
-    col = istat_transform(istat, parent.ops_plot["colormap"])
-    parent.colors["cols"][c] = col
-    parent.colors["istat"][c] = istat.flatten()
-
-    rgb_masks(parent, col, c)
+    set_color_stat(parent, c, cc, cc.min(), cc.max())
 
 
 def flip_for_class(parent, iscell):
@@ -609,7 +745,8 @@ def plot_colorbar(parent):
     else:
         parent.colorbar.setImage(parent.colormat)
     for k in range(3):
-        parent.clabel[k].setText("%1.2f" % parent.colors["colorbar"][bid][k])
+        parent.clabel[k].setText(_fmt(parent.colors["colorbar"][bid][k]))
+    sync_range_edits(parent)
 
 
 def plot_masks(parent, M):

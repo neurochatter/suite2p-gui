@@ -49,6 +49,24 @@ prob button). The other color views color the ROIs based on their
 statistics. The values of those statistics are shown in the colorbar
 below the buttons.
 
+### Colorbar range
+
+By default each statistic is scaled between its 2nd and 98th percentile.
+For heavy-tailed statistics -- skew above all -- that is still not enough:
+a handful of extreme ROIs stretch the scale so far that everything else
+lands in the bottom of the colormap and reads as one flat colour.
+
+The two boxes under the colorbar pin the ends of the scale. Type a number
+and press enter; anything outside the range is clamped to the end colour.
+Leave a box empty to keep the automatic bound for that end -- the greyed
+number in an empty box is what that bound currently is. *auto* drops both
+and goes back to the percentile range.
+
+The range is per colour view, so pinning skew leaves snr alone, and it is
+kept when you switch views or load another file. That is deliberate: it is
+what lets you hold one scale fixed while stepping through a set of
+recordings and compare them by eye.
+
 Here is more info about the less explanatory views:
 
 ### Correlations

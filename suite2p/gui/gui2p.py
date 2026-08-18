@@ -106,7 +106,11 @@ class MainWindow(QMainWindow):
             "colormap": "hsv"
         }
         self.rois = {"iROI": 0, "Sroi": 0, "Lam": 0, "LamMean": 0, "LamNorm": 0}
-        self.colors = {"RGB": 0, "cols": 0, "colorbar": []}
+        # "raw" keeps each colour's statistic in its own units so the scale can
+        # be re-mapped; "auto"/"user" are its automatic and pinned ranges
+        self.colors = {
+            "RGB": 0, "cols": 0, "colorbar": [], "raw": 0, "auto": [], "user": []
+        }
 
         # --------- MAIN WIDGET LAYOUT ---------------------
         cwidget = QWidget()
@@ -171,8 +175,7 @@ class MainWindow(QMainWindow):
         buttons.make_cellnotcell(self)
         b0 = views.make_buttons(self)  # b0 says how many
         b0 = masks.make_buttons(self, b0)
-        masks.make_colorbar(self, b0)
-        b0 += 1
+        b0 = masks.make_colorbar(self, b0)
         b0 = classgui.make_buttons(self, b0)
         b0 += 1
         b0 = bulkgui.make_buttons(self, b0)
