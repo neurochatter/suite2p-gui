@@ -735,14 +735,17 @@ def istat_transform(istat, colormap="hsv"):
         icols = istat_hsv(istat)
     else:
         try:
-            cmap = matplotlib.cm.get_cmap(colormap)
-            icols = istat
-            icols = cmap(icols)[:, :3]
-            icols *= 255
-            icols = icols.astype(np.uint8)
-        except:
+            # matplotlib 3.9 removed cm.get_cmap; the old call raised an
+            # AttributeError straight into a bare except, so every colormap
+            # but hsv silently fell back to hsv
+            cmap = matplotlib.colormaps[colormap]
+        except KeyError:
             print("bad colormap, using hsv")
             icols = istat_hsv(istat)
+        else:
+            icols = cmap(istat)[:, :3]
+            icols *= 255
+            icols = icols.astype(np.uint8)
     return icols
 
 
