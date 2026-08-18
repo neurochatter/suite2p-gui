@@ -7,10 +7,23 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QMainWindow, QApplication, QWidget, QGridLayout, QCheckBox, QLineEdit, QLabel
+from qtpy.QtWidgets import QComboBox, QAbstractSpinBox, QAbstractItemView
 
-from . import menus, io, merge, views, buttons, classgui, traces, graphics, masks, utils, rungui
+from . import menus, io, merge, views, buttons, classgui, traces, graphics, masks, utils, rungui, bulkgui
 from .. import run_s2p, default_settings
 from .. import curation
+
+
+# keys that curate or step through ROIs. Qt spends the arrows on moving focus
+# between widgets, so from a button or a checkbox these never reach
+# keyPressEvent at all -- see MainWindow.eventFilter. Sending an ROI back to
+# unsorted is a menu shortcut instead, so it sidesteps focus entirely.
+CURATION_KEYS = (QtCore.Qt.Key_Up, QtCore.Qt.Key_Down, QtCore.Qt.Key_Left,
+                 QtCore.Qt.Key_Right, QtCore.Qt.Key_Comma, QtCore.Qt.Key_Period)
+
+# widgets that have a real claim on those keys: text being edited, a dropdown
+# being chosen from, a list being scrolled. They keep them.
+KEY_OWNING_WIDGETS = (QLineEdit, QComboBox, QAbstractSpinBox, QAbstractItemView)
 
 
 class MainWindow(QMainWindow):
@@ -49,6 +62,8 @@ class MainWindow(QMainWindow):
                               "color:gray;}")
         self.setStyleSheet(utils.stylesheet())
         self.loaded = False
+        # snapshots of curation state, most recent last; see masks.record_undo
+        self.undostack = []
         self.ops_plot = []
 
         
@@ -74,6 +89,9 @@ class MainWindow(QMainWindow):
         menus.visualizations(self)
         menus.registration(self)
         menus.mergebar(self)
+        menus.curationbar(self)
+        # on the application, so it sees keys aimed at any child widget
+        QApplication.instance().installEventFilter(self)
         menus.plugins(self)
 
         self.boldfont = QtGui.QFont("Arial", 10, QtGui.QFont.Bold)
@@ -156,6 +174,8 @@ class MainWindow(QMainWindow):
         masks.make_colorbar(self, b0)
         b0 += 1
         b0 = classgui.make_buttons(self, b0)
+        b0 += 1
+        b0 = bulkgui.make_buttons(self, b0)
         b0 += 1
 
         # ------ CELL STATS / ROI SELECTION --------
@@ -283,6 +303,27 @@ class MainWindow(QMainWindow):
         layout.setHorizontalSpacing(20)
         #self.win.scene().sigMouseClicked.connect(self.plot_clicked)
 
+    def eventFilter(self, obj, event):
+        """ let the curation keys through to keyPressEvent whatever has focus
+
+        without this, which keys work depends on where you last clicked: from
+        a button or a checkbox the arrows walk the focus ring instead of
+        curating.
+        """
+        if not (event.type() == QtCore.QEvent.KeyPress and self.loaded and
+                self.isActiveWindow()):
+            return super().eventFilter(obj, event)
+        in_text_widget = isinstance(QApplication.focusWidget(), KEY_OWNING_WIDGETS)
+        if event.key() == QtCore.Qt.Key_X and in_text_widget:
+            # a focused text box outranks a single-key menu shortcut. Every box
+            # in this window holds a number, so nothing is lost by taking X back
+            self.unsortSelection.trigger()
+            return True
+        if event.key() in CURATION_KEYS and not in_text_widget:
+            self.keyPressEvent(event)
+            return True
+        return super().eventFilter(obj, event)
+
     def keyPressEvent(self, event):
         if self.loaded:
             if event.modifiers() != QtCore.Qt.ControlModifier and event.modifiers(
@@ -379,9 +420,6 @@ class MainWindow(QMainWindow):
                     self.ROI_remove()
                 elif event.key() == QtCore.Qt.Key_Down:
                     masks.set_state(self, curation.NOTCELL)
-                    self.ROI_remove()
-                elif event.key() == QtCore.Qt.Key_Backspace:
-                    masks.set_state(self, curation.UNSORTED)
                     self.ROI_remove()
 
     def update_plot(self):

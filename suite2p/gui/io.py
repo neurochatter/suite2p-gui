@@ -100,6 +100,9 @@ def make_masks_and_enable_buttons(parent):
     parent.loaded = True
     parent.mode_change(2)
     parent.show()
+    # otherwise focus starts in a numeric box, which claims the keys typed
+    # at it before the curation shortcuts get a look
+    parent.setFocus()
     # no classifier loaded
     classgui.activate(parent, False)
 
@@ -161,6 +164,8 @@ def enable_views_and_classifier(parent):
     parent.resetDefault.setEnabled(True)
     parent.visualizations.setEnabled(True)
     parent.custommask.setEnabled(True)
+    parent.bulkbtn.setStyleSheet(parent.styleUnpressed)
+    parent.unsortSelection.setEnabled(True)
     # parent.p1.scene().showExportDialog()
 
 
@@ -394,6 +399,7 @@ def load_to_GUI(parent, basename, procs):
     # before it existed, in which case every ROI starts unsorted
     parent.cellstate = curation.load(basename, parent.iscell.size)
     parent.iscell = curation.apply_to_iscell(parent.cellstate, parent.iscell)
+    masks.clear_undo(parent)
     parent.notmerged = np.ones_like(parent.iscell).astype("bool")
     if "motion_corr" not in parent.stat[0]:
         mcorr = motion_correlation(Fcell, parent.xoff, parent.yoff)
@@ -492,6 +498,9 @@ def update_cell_counts(parent):
             btn.setText("%s (%d)" % (btn.base_text, parent.cellstate.size))
         else:
             btn.setText("%s (%d)" % (btn.base_text, n[masks.PANEL_STATES[btn.panel]]))
+    # imported here: bulkgui imports io, so the dependency only works one way
+    from . import bulkgui
+    bulkgui.preview(parent)
 
 
 def save_iscell(parent):

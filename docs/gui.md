@@ -116,7 +116,8 @@ vice versa this will overwrite the rastermap colors.
 - , and . = cycle between ROIs of the same panel
 - Up Key = confirm selected ROI(s) as cells
 - Down Key = confirm selected ROI(s) as NOT cells
-- Backspace = send selected ROI(s) back to unsorted
+- X = send selected ROI(s) back to unsorted
+- Ctrl+Z = undo the last curation edit, by hand or in bulk
 - Alt+Enter = merge selected ROIs
 
 * note you can also ask the GUI to auto-suggest merges with the Merge>Auto-suggest merges window \*
@@ -180,6 +181,29 @@ a decision. You can then manually curate this data, moving ROIs into the
 Only ROIs you have confirmed are used as training data when you add the
 dataset to a classifier — unsorted ROIs carry the classifier’s own output,
 so feeding them back would just reinforce it.
+
+### Bulk sorting a first pass
+
+Most ROIs are not marginal, and hand-sorting the obvious ones is a waste
+of an afternoon. The *Bulk sort* box takes two classifier cutoffs at once:
+everything at or below the low one becomes *not cell*, everything above
+the high one becomes *cell*, and the band in between is left *unsorted*
+for you to work through by hand. Setting both to the same number gives you
+the single cutoff suite2p has always had, sorting every unsorted ROI one
+way or the other.
+
+It only ever touches ROIs that are still *unsorted*, so it cannot overwrite
+a decision you made by hand — you can bulk sort at any point, not just
+before you start. The line above the button is a live count of what the
+current cutoffs would do (`cell, not cell, left`), so you can dial the band
+in before committing.
+
+A bulk-sorted ROI is a confirmed ROI: once you have reviewed it, it counts
+as training data exactly like one you sorted by hand, and nothing
+distinguishes the two.
+
+If the cutoffs turn out to be wrong, Ctrl+Z takes the whole sort back in one
+go. X sends individual ROIs back to *unsorted*.
 
 ### Adding data to a classifier
 
