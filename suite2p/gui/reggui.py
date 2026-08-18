@@ -134,9 +134,11 @@ class BinaryPlayer(QMainWindow):
         self.ROIedit = QLineEdit(self)
         self.ROIedit.setValidator(QtGui.QIntValidator(0, 10000))
         self.ROIedit.setText("0")
-        self.ROIedit.setFixedWidth(45)
+        self.ROIedit.setFixedWidth(65)
         self.ROIedit.setAlignment(QtCore.Qt.AlignRight)
         self.ROIedit.returnPressed.connect(self.number_chosen)
+        self.ROIedit.editingFinished.connect(
+            lambda: self.release_keyboard(self.ROIedit))
         self.l0.addWidget(self.ROIedit, 8, 0, 1, 1)
         # create frame slider
         self.frameLabel = QLabel("Current frame:")
@@ -147,6 +149,7 @@ class BinaryPlayer(QMainWindow):
         #self.frameSlider.setTickPosition(QSlider.TicksBelow)
         self.frameSlider.setTickInterval(5)
         self.frameSlider.setTracking(False)
+        self.frameSlider.setFocusPolicy(QtCore.Qt.NoFocus)
         self.frameDelta = 10
         self.l0.addWidget(QLabel(""), 12, 0, 1, 1)
         self.l0.setRowStretch(12, 1)
@@ -165,7 +168,11 @@ class BinaryPlayer(QMainWindow):
         self.frameDeltaBox.setRange(1, 100000)
         self.frameDeltaBox.setValue(self.frameDelta)
         self.frameDeltaBox.setFixedWidth(90)
+        self.frameDeltaBox.setFocusPolicy(QtCore.Qt.ClickFocus)
+        self.frameDeltaBox.setKeyboardTracking(False)
         self.frameDeltaBox.valueChanged.connect(self.frame_delta_changed)
+        self.frameDeltaBox.editingFinished.connect(
+            lambda: self.release_keyboard(self.frameDeltaBox))
         self.l0.addWidget(self.frameDeltaLabel, 16, 3, 1, 1,
                           QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         self.l0.addWidget(self.frameDeltaBox, 16, 4, 1, 1,
@@ -716,6 +723,17 @@ class BinaryPlayer(QMainWindow):
         self.yext = self.stat[self.ichosen]["yext"]
         self.xext = self.stat[self.ichosen]["xext"]
         #self.cmask[self.yext,self.xext,2] = (self.srange[1]-self.srange[0])/2 * np.ones((self.yext.size,),np.float32)
+
+    def release_keyboard(self, widget):
+        """Drop focus from an entry field so arrow keys drive the movie again.
+
+        editingFinished also fires when focus moves elsewhere, so only reclaim
+        the keyboard if the field still holds it (i.e. return was pressed);
+        otherwise we would steal focus from whatever was just clicked.
+        """
+        if widget.hasFocus():
+            widget.clearFocus()
+            self.setFocus()
 
     def frame_delta_changed(self):
         self.frameDelta = int(self.frameDeltaBox.value())
