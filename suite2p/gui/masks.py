@@ -2,6 +2,7 @@
 Copyright © 2023 Howard Hughes Medical Institute, Authored by Carsen Stringer and Marius Pachitariu.
 """
 from pathlib import Path
+import time
 import matplotlib.cm
 import numpy as np
 import pyqtgraph as pg
@@ -10,6 +11,7 @@ from qtpy.QtWidgets import QPushButton, QButtonGroup, QLabel, QComboBox, QLineEd
 from matplotlib.colors import hsv_to_rgb
 
 import suite2p.gui.merge
+from . import traces
 from . import io
 from .. import curation
 
@@ -500,6 +502,29 @@ def custom_masks(parent):
     parent.colors["istat"][c] = istat.flatten()
 
     rgb_masks(parent, col, c)
+
+
+def smoothed_skew_masks(parent):
+    """ colour ROIs by the skew of the smoothed dF trace in the trace panel
+
+        rides the custom-hue slot instead of adding a colour mode of its own.
+        That slot already takes an arbitrary per-ROI number, so this costs no
+        changes to the colour list, its index arithmetic, or the key map --
+        which is the point: it is here to show whether the metric is worth
+        wiring up properly, not to be the finished wiring.
+    """
+    tic = time.time()
+    parent.custom_mask = traces.smooth_dF_skew(parent.Fcell, parent.Fneu,
+                                               parent.smoothSigma)
+    print(f"smoothed dF skew (sigma={parent.smoothSigma:g}) for "
+          f"{parent.Fcell.shape[0]} ROIs: {time.time() - tic:.2f} sec")
+    custom_masks(parent)
+    b = len(parent.color_names) - 1
+    parent.colorbtns.button(b).setEnabled(True)
+    parent.colorbtns.button(b).setStyleSheet(parent.styleUnpressed)
+    parent.colorbtns.button(b).setChecked(True)
+    parent.colorbtns.button(b).press(parent, b)
+    parent.show()
 
 
 def rastermap_masks(parent):

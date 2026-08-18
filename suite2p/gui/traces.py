@@ -3,6 +3,7 @@ Copyright © 2023 Howard Hughes Medical Institute, Authored by Carsen Stringer a
 """
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
+from scipy.stats import skew
 from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QLabel, QComboBox, QPushButton, QLineEdit, QCheckBox
 
@@ -27,6 +28,19 @@ def smooth_dF(f, fneu, sigma):
         cell up front costs seconds of load time and a second copy of F
     """
     return gaussian_filter1d(f - fneu, sigma)
+
+
+def smooth_dF_skew(Fcell, Fneu, sigma, chunk=256):
+    """ skew of the smoothed dF trace, per ROI, for the whole population
+
+        chunked over ROIs so peak memory stays at tens of MB instead of a
+        second copy of F; the wall time is the same either way
+    """
+    out = np.zeros(Fcell.shape[0])
+    for i in range(0, Fcell.shape[0], chunk):
+        sl = slice(i, i + chunk)
+        out[sl] = skew(smooth_dF(Fcell[sl], Fneu[sl], sigma), axis=1)
+    return out
 
 
 def plot_trace(parent):
