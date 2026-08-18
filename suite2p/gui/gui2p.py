@@ -8,7 +8,7 @@ import pyqtgraph as pg
 from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QMainWindow, QApplication, QWidget, QGridLayout, QCheckBox, QLineEdit, QLabel
 
-from . import menus, io, merge, views, buttons, classgui, traces, graphics, masks, utils, rungui
+from . import menus, io, merge, views, buttons, classgui, traces, graphics, masks, utils, rungui, bulkgui
 from .. import run_s2p, default_settings
 from .. import curation
 
@@ -156,6 +156,8 @@ class MainWindow(QMainWindow):
         masks.make_colorbar(self, b0)
         b0 += 1
         b0 = classgui.make_buttons(self, b0)
+        b0 += 1
+        b0 = bulkgui.make_buttons(self, b0)
         b0 += 1
 
         # ------ CELL STATS / ROI SELECTION --------

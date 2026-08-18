@@ -189,6 +189,32 @@ def assign_state(parent, n, state):
         parent.iscell[n] = False
 
 
+def apply_cellstate(parent, cellstate):
+    """ install a curation state for every ROI at once and rebuild the panels
+
+    the per-ROI path (`set_state`) moves each ROI with `flip_roi`, which is only
+    safe for ROIs that are actually drawn -- the children of a merge are not.
+    A bulk edit touches too many ROIs for that to be worth unpicking, so the
+    masks are rebuilt from scratch instead, exactly as `flip_for_class` does for
+    a large classifier flip.
+
+    returns the number of ROIs whose state changed.
+    """
+    cellstate = np.asarray(cellstate, curation.DTYPE).copy()
+    # a merge shows one ROI, so its members follow whatever the merge was given
+    for n in range(len(parent.stat)):
+        if "imerge" in parent.stat[n]:
+            for k in parent.stat[n]["imerge"]:
+                cellstate[k] = cellstate[n]
+    nchanged = int((cellstate != parent.cellstate).sum())
+    if nchanged == 0:
+        return 0
+    parent.cellstate = cellstate
+    parent.iscell = curation.apply_to_iscell(cellstate, parent.iscell)
+    init_masks(parent)
+    return nchanged
+
+
 def step_state(parent, step):
     """ move the selected ROIs one panel along, wrapping around """
     i = (panel_of(parent, parent.ichosen) + step) % NPANEL

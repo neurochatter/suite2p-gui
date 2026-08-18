@@ -114,3 +114,33 @@ def counts(cellstate):
     """ {state: n} for the GUI panel counters """
     cellstate = np.asarray(cellstate)
     return {s: int((cellstate == s).sum()) for s in STATES}
+
+
+def bulk_threshold(cellstate, probcell, low, high):
+    """ sort the unsorted ROIs the classifier is already confident about
+
+    an unsorted ROI becomes NOTCELL when its classifier probability is at or
+    below `low` and CELL when it is above `high`. Between the two it stays
+    UNSORTED -- that band is where hand curation actually earns its keep.
+
+    ROIs somebody has already confirmed are never touched, whichever side of
+    the thresholds they land on, so a bulk sort cannot overwrite a decision
+    made by hand.
+
+    `low == high` collapses the band and reproduces the single cutoff suite2p
+    has always used: every unsorted ROI is sorted one way or the other.
+
+    returns a new state array; the inputs are not modified.
+    """
+    if not low <= high:
+        raise ValueError("low threshold %r is above high threshold %r" %
+                         (low, high))
+    cellstate = np.asarray(cellstate, dtype=DTYPE).copy()
+    probcell = np.asarray(probcell)
+    if probcell.shape != cellstate.shape:
+        raise ValueError("probcell has %d entries but cellstate has %d" %
+                         (probcell.size, cellstate.size))
+    unsorted = cellstate == UNSORTED
+    cellstate[unsorted & (probcell <= low)] = NOTCELL
+    cellstate[unsorted & (probcell > high)] = CELL
+    return cellstate

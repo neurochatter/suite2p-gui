@@ -67,3 +67,40 @@ def test_load_rejects_corrupt_file(tmp_path, bad):
     cellstate = curation.load(str(tmp_path), 3)
     assert cellstate.shape == (3,)
     assert (cellstate == curation.UNSORTED).all()
+
+
+def test_bulk_threshold_sorts_only_the_confident_unsorted():
+    cellstate = curation.default(5)
+    probcell = np.array([0.02, 0.2, 0.5, 0.8, 0.95])
+    out = curation.bulk_threshold(cellstate, probcell, 0.2, 0.8)
+    # <= low is not cell, > high is cell, the band in between is left alone
+    assert list(out) == [curation.NOTCELL, curation.NOTCELL, curation.UNSORTED,
+                         curation.UNSORTED, curation.CELL]
+    # the input must not be mutated
+    assert (cellstate == curation.UNSORTED).all()
+
+
+def test_bulk_threshold_never_touches_confirmed_rois():
+    cellstate = np.array([curation.CELL, curation.NOTCELL], curation.DTYPE)
+    # both are on the wrong side of the thresholds for the state they hold
+    probcell = np.array([0.01, 0.99])
+    out = curation.bulk_threshold(cellstate, probcell, 0.2, 0.8)
+    assert np.array_equal(out, cellstate)
+
+
+def test_bulk_threshold_equal_bounds_is_the_classic_single_cutoff():
+    cellstate = curation.default(4)
+    probcell = np.array([0.1, 0.5, 0.5001, 0.9])
+    out = curation.bulk_threshold(cellstate, probcell, 0.5, 0.5)
+    assert not (out == curation.UNSORTED).any()
+    assert np.array_equal(out == curation.CELL, probcell > 0.5)
+
+
+def test_bulk_threshold_rejects_inverted_bounds():
+    with pytest.raises(ValueError):
+        curation.bulk_threshold(curation.default(2), np.zeros(2), 0.8, 0.2)
+
+
+def test_bulk_threshold_rejects_mismatched_lengths():
+    with pytest.raises(ValueError):
+        curation.bulk_threshold(curation.default(3), np.zeros(2), 0.2, 0.8)

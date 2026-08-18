@@ -161,6 +161,7 @@ def enable_views_and_classifier(parent):
     parent.resetDefault.setEnabled(True)
     parent.visualizations.setEnabled(True)
     parent.custommask.setEnabled(True)
+    parent.bulkbtn.setStyleSheet(parent.styleUnpressed)
     # parent.p1.scene().showExportDialog()
 
 
@@ -492,6 +493,9 @@ def update_cell_counts(parent):
             btn.setText("%s (%d)" % (btn.base_text, parent.cellstate.size))
         else:
             btn.setText("%s (%d)" % (btn.base_text, n[masks.PANEL_STATES[btn.panel]]))
+    # imported here: bulkgui imports io, so the dependency only works one way
+    from . import bulkgui
+    bulkgui.preview(parent)
 
 
 def save_iscell(parent):
