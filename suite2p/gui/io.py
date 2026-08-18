@@ -164,6 +164,7 @@ def enable_views_and_classifier(parent):
     parent.resetDefault.setEnabled(True)
     parent.visualizations.setEnabled(True)
     parent.custommask.setEnabled(True)
+    parent.smoothskew.setEnabled(True)
     parent.bulkbtn.setStyleSheet(parent.styleUnpressed)
     parent.unsortSelection.setEnabled(True)
     # parent.p1.scene().showExportDialog()

@@ -130,6 +130,10 @@ def visualizations(parent):
     parent.custommask.triggered.connect(lambda: io.load_custom_mask(parent))
     parent.custommask.setEnabled(False)
     vis_menu.addAction(parent.custommask)
+    parent.smoothskew = QAction("Colour ROIs by smoothed \u0394F skew", parent)
+    parent.smoothskew.triggered.connect(lambda: masks.smoothed_skew_masks(parent))
+    parent.smoothskew.setEnabled(False)
+    vis_menu.addAction(parent.smoothskew)
 
 
 def registration(parent):
