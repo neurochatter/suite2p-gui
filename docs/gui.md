@@ -116,7 +116,7 @@ vice versa this will overwrite the rastermap colors.
 - , and . = cycle between ROIs of the same panel
 - Up Key = confirm selected ROI(s) as cells
 - Down Key = confirm selected ROI(s) as NOT cells
-- Backspace = send selected ROI(s) back to unsorted
+- X = send selected ROI(s) back to unsorted
 - Ctrl+Z = undo the last curation edit, by hand or in bulk
 - Alt+Enter = merge selected ROIs
 
@@ -203,7 +203,7 @@ as training data exactly like one you sorted by hand, and nothing
 distinguishes the two.
 
 If the cutoffs turn out to be wrong, Ctrl+Z takes the whole sort back in one
-go. Backspace sends individual ROIs back to *unsorted*.
+go. X sends individual ROIs back to *unsorted*.
 
 ### Adding data to a classifier
 

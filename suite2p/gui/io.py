@@ -100,6 +100,9 @@ def make_masks_and_enable_buttons(parent):
     parent.loaded = True
     parent.mode_change(2)
     parent.show()
+    # otherwise focus starts in a numeric box, which claims the keys typed
+    # at it before the curation shortcuts get a look
+    parent.setFocus()
     # no classifier loaded
     classgui.activate(parent, False)
 
@@ -162,6 +165,7 @@ def enable_views_and_classifier(parent):
     parent.visualizations.setEnabled(True)
     parent.custommask.setEnabled(True)
     parent.bulkbtn.setStyleSheet(parent.styleUnpressed)
+    parent.unsortSelection.setEnabled(True)
     # parent.p1.scene().showExportDialog()
 
 

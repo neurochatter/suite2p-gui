@@ -7,6 +7,7 @@ from importlib.metadata import entry_points
 
 from . import reggui, drawroi, merge, io, rungui, visualize, classgui, masks
 from suite2p.io.nwb import save_nwb
+from .. import curation
 from suite2p.io.utils import get_suite2p_path
 
 
@@ -161,7 +162,7 @@ def mergebar(parent):
     merge_menu.addAction(parent.saveMerge)
 
 
-def curation(parent):
+def curationbar(parent):
     # curation menuBar
     main_menu = parent.menuBar()
     cur_menu = main_menu.addMenu("&Curation")
@@ -173,6 +174,21 @@ def curation(parent):
     parent.undoCuration.setEnabled(False)
     parent.addAction(parent.undoCuration)
     cur_menu.addAction(parent.undoCuration)
+    # a shortcut rather than a keyPressEvent branch: Qt dispatches these before
+    # the key reaches whatever widget has focus, so it works from the plot, the
+    # buttons and the checkboxes alike
+    parent.unsortSelection = QAction("Send selection back to &unsorted", parent)
+    parent.unsortSelection.setShortcut("X")
+    parent.unsortSelection.triggered.connect(lambda: unsort_selection(parent))
+    parent.unsortSelection.setEnabled(False)
+    parent.addAction(parent.unsortSelection)
+    cur_menu.addAction(parent.unsortSelection)
+
+
+def unsort_selection(parent):
+    """ put the selected ROIs back in the unsorted pile """
+    masks.set_state(parent, curation.UNSORTED)
+    parent.ROI_remove()
 
 
 def plugins(parent):

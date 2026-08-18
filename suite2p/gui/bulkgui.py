@@ -66,7 +66,9 @@ def _threshold_edit(parent, default):
     edit.setFixedWidth(65)
     edit.setAlignment(QtCore.Qt.AlignRight)
     edit.textChanged.connect(lambda: preview(parent))
-    edit.returnPressed.connect(lambda: apply(parent))
+    # hand focus back to the window on enter, so the curation keys work again
+    # straight away rather than typing into the box you just committed
+    edit.returnPressed.connect(lambda: (apply(parent), parent.setFocus()))
     return edit
 
 
