@@ -2,6 +2,7 @@
 Copyright © 2023 Howard Hughes Medical Institute, Authored by Carsen Stringer and Marius Pachitariu.
 """
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QLabel, QComboBox, QPushButton, QLineEdit, QCheckBox
 
@@ -16,6 +17,16 @@ def rescale_to(x, ref):
     if xrange == 0:
         return np.full(x.shape, ref.mean(), dtype=float)
     return (x - x.mean()) / xrange * np.ptp(ref) + ref.mean()
+
+
+def smooth_dF(f, fneu, sigma):
+    """ neuropil-subtracted fluorescence, gaussian-smoothed along time
+
+        recomputed for whichever ROI is on screen rather than cached: one
+        trace of a 33k-frame recording takes ~2 ms, where smoothing every
+        cell up front costs seconds of load time and a second copy of F
+    """
+    return gaussian_filter1d(f - fneu, sigma)
 
 
 def plot_trace(parent):
@@ -49,6 +60,13 @@ def plot_trace(parent):
             parent.p3.plot(parent.trange, fneu, pen="r")
         if parent.deconvOn:
             parent.p3.plot(parent.trange, (sp + fmin), pen=(255, 255, 255, 150))
+        if parent.processedOn:
+            df = smooth_dF(f, fneu, parent.smoothSigma)
+            # dropped onto the floor of the F/Fneu band, not rescaled onto it,
+            # so its height still reads in the same units as the traces above
+            df = df - df.min() + fmin
+            parent.p3.plot(parent.trange, df, pen="m")
+            fmax = np.maximum(fmax, df.max())
         parent.fmin = fmin
         parent.fmax = fmax
         ax.setTicks(None)
@@ -191,6 +209,24 @@ def make_buttons(parent, b0):
     parent.motionOn = True
     parent.checkBoxm.toggle()
     parent.l0.addWidget(parent.checkBoxm, b0, 9, 1, 2)
+    # smoothed F - Fneu CHECKBOX, with its kernel width beside it
+    parent.l0.setVerticalSpacing(4)
+    parent.checkBoxp = QCheckBox("smoothed \u0394F [P]")
+    parent.checkBoxp.setStyleSheet("color: magenta;")
+    parent.checkBoxp.toggled.connect(lambda: processed_on(parent))
+    parent.processedOn = False
+    parent.l0.addWidget(parent.checkBoxp, b0, 11, 1, 2)
+    parent.smoothSigma = 5.0
+    parent.l0.addWidget(QLabel("<font color='magenta'>\u03c3</font>"), b0, 13, 1, 1,
+                        QtCore.Qt.AlignRight)
+    parent.sigmaedit = QLineEdit(parent)
+    parent.sigmaedit.setValidator(QtGui.QDoubleValidator(0.0, 500.0, 1))
+    parent.sigmaedit.setText("5")
+    parent.sigmaedit.setToolTip("gaussian kernel width, in frames")
+    parent.sigmaedit.setFixedWidth(35)
+    parent.sigmaedit.setAlignment(QtCore.Qt.AlignRight)
+    parent.sigmaedit.returnPressed.connect(lambda: sigma_chosen(parent))
+    parent.l0.addWidget(parent.sigmaedit, b0, 14, 1, 1)
     return b0
 
 
@@ -262,6 +298,29 @@ def traces_on(parent):
             parent.tracesOn = False
         plot_trace(parent)
         parent.win.show()
+        parent.show()
+
+
+def processed_on(parent):
+    state = parent.checkBoxp.isChecked()
+    if parent.loaded:
+        if state:
+            parent.processedOn = True
+        else:
+            parent.processedOn = False
+        plot_trace(parent)
+        parent.win.show()
+        parent.show()
+
+
+def sigma_chosen(parent):
+    try:
+        sigma = float(parent.sigmaedit.text())
+    except ValueError:
+        return
+    parent.smoothSigma = max(0.0, sigma)
+    if parent.loaded and parent.processedOn:
+        plot_trace(parent)
         parent.show()
 
 
