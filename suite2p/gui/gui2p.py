@@ -195,7 +195,7 @@ class MainWindow(QMainWindow):
         self.ROIedit = QLineEdit(self)
         self.ROIedit.setValidator(QtGui.QIntValidator(0, 10000))
         self.ROIedit.setText("0")
-        self.ROIedit.setFixedWidth(45)
+        self.ROIedit.setFixedWidth(65)
         self.ROIedit.setAlignment(QtCore.Qt.AlignRight)
         self.ROIedit.returnPressed.connect(self.number_chosen)
         self.l0.addWidget(self.ROIedit, b0, 1, 1, 1)

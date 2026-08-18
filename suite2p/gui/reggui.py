@@ -164,10 +164,12 @@ class BinaryPlayer(QMainWindow):
         self.frameDeltaBox = QSpinBox()
         self.frameDeltaBox.setRange(1, 100000)
         self.frameDeltaBox.setValue(self.frameDelta)
-        self.frameDeltaBox.setFixedWidth(70)
+        self.frameDeltaBox.setFixedWidth(90)
         self.frameDeltaBox.valueChanged.connect(self.frame_delta_changed)
-        self.l0.addWidget(self.frameDeltaLabel, 16, 3, 1, 1)
-        self.l0.addWidget(self.frameDeltaBox, 16, 4, 1, 1)
+        self.l0.addWidget(self.frameDeltaLabel, 16, 3, 1, 1,
+                          QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.l0.addWidget(self.frameDeltaBox, 16, 4, 1, 1,
+                          QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         #speedLabel = QLabel("Speed:")
         #self.speedSpinBox = QtGui.QSpinBox()
         #self.speedSpinBox.setRange(1, 9999)
