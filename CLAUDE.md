@@ -91,6 +91,59 @@ changed" — which is the diff to reason about when porting or debugging.
 Keep that diff as small as the change allows; every extra modified line is a future
 merge conflict.
 
+## Worktrees
+
+Background jobs and parallel sessions work in a worktree under `.claude/worktrees/`.
+The user tests in the **main checkout** (`~/Documents/GitHub/suite2p-gui`) and never
+in the worktree, so the branch has to be handed back cleanly. These five steps are
+mandatory and none of them is optional.
+
+**Run steps 1–2 the moment `EnterWorktree` returns, before making a single edit:**
+
+1. `git reset --hard dev` — `EnterWorktree` branches off `origin/main`, but feature
+   branches here come off `dev`.
+2. `git branch -m feat/<topic>` — rename the auto-generated `worktree-*` branch.
+   Do it now, while you are already thinking about the branch. Renaming is not a
+   push-time concern and cannot be deferred to one.
+
+**Run steps 3–5 after the final commit, as part of finishing the job:**
+
+3. `git push -u origin feat/<topic>`.
+4. `git checkout --detach`. A branch can be checked out in only one worktree at a
+   time, so an attached worktree blocks the user from checking that branch out in
+   the main checkout. Detaching releases the ref and leaves the worktree intact.
+5. Hand over exactly two commands, nothing more:
+   `git checkout feat/<topic>` to test, then
+   `git checkout dev && git merge feat/<topic>` once it passes.
+
+A job that ends with the worktree still attached has not finished, no matter how
+complete the code is. Pushing does not detach, and a green push is not the signal
+that the handoff is done — step 4 is.
+
+Do not substitute `git push origin HEAD:feat/<topic>` for step 2. A refspec puts the
+right name on the *remote* while the local branch stays `worktree-*`, so everything
+looks delivered while the user still has no local branch to check out and the stray
+ref is still pinned by the worktree.
+
+Never remove or unlock a worktree, and never ask the user to. Removing one to free
+its branch deletes the working directory of the session that is running in it.
+
+### Testing code that lives in a worktree
+
+`s2p-dev` has the **main checkout** editable-installed, so a bare `import suite2p`
+resolves to the main checkout even when the cwd is the worktree — you will silently
+test the wrong tree. Put the worktree first and assert that it took:
+
+```python
+sys.path.insert(0, "<worktree>")   # or run with PYTHONPATH=<worktree>
+import suite2p
+assert "worktrees" in suite2p.__file__
+```
+
+The assert is the point; without it a passing test proves nothing about your changes.
+This is for your own verification only — never tell the user to `cd` into the
+worktree or set `PYTHONPATH` to test.
+
 ## Reproducing the environment
 
 `dev/environment.yml` (conda, no builds) and `dev/requirements-lock.txt` (exact pip
