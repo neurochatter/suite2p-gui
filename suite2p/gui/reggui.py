@@ -8,7 +8,7 @@ import time
 import numpy as np
 import pyqtgraph as pg
 from qtpy import QtGui, QtCore
-from qtpy.QtWidgets import QStyle
+from qtpy.QtWidgets import QStyle, QProxyStyle
 from qtpy.QtWidgets import QMainWindow, QGridLayout, QCheckBox, QLabel, QLineEdit, QSlider, QSpinBox, QFileDialog, QPushButton, QToolButton, QButtonGroup, QWidget
 from scipy.ndimage import gaussian_filter1d
 from natsort import natsorted
@@ -19,6 +19,23 @@ from . import masks, views, graphics, traces, classgui, utils
 from .. import registration
 from ..io.save import compute_dydx
 from ..io import BinaryFile
+
+
+class JumpToClickStyle(QProxyStyle):
+    """Make a left-click anywhere on a slider groove jump straight to that spot.
+
+    Qt's default is a page step per click and a drag that only starts if the
+    press landed on the handle. On a movie thousands of frames long the handle
+    is ~15 px of a ~1150 px groove and the default page step is 10 frames, so
+    clicking the bar looks like nothing happened at all.
+    """
+
+    def styleHint(self, hint, option=None, widget=None, returnData=None):
+        if hint == QStyle.SH_Slider_AbsoluteSetButtons:
+            return int(QtCore.Qt.LeftButton)
+        if hint == QStyle.SH_Slider_PageSetButtons:
+            return int(QtCore.Qt.NoButton)
+        return super().styleHint(hint, option, widget, returnData)
 
 
 class BinaryPlayer(QMainWindow):
@@ -148,8 +165,12 @@ class BinaryPlayer(QMainWindow):
         self.frameSlider = QSlider(QtCore.Qt.Horizontal)
         #self.frameSlider.setTickPosition(QSlider.TicksBelow)
         self.frameSlider.setTickInterval(5)
-        self.frameSlider.setTracking(False)
+        # scrub live: a seek costs ~11 ms, the same as one playback tick
+        self.frameSlider.setTracking(True)
         self.frameSlider.setFocusPolicy(QtCore.Qt.NoFocus)
+        # click the groove to jump there, then keep dragging from that point
+        self.frameSliderStyle = JumpToClickStyle()
+        self.frameSlider.setStyle(self.frameSliderStyle)
         self.frameDelta = 10
         self.l0.addWidget(QLabel(""), 12, 0, 1, 1)
         self.l0.setRowStretch(12, 1)
@@ -548,6 +569,7 @@ class BinaryPlayer(QMainWindow):
         self.time_step = max(1, int(np.round(1. / self.ops["fs"] * 1000 / 5)))  # 5x real-time
         self.frameDelta = int(np.maximum(5, self.nframes / 200))
         self.frameSlider.setSingleStep(self.frameDelta)
+        self.frameSlider.setPageStep(self.frameDelta * 10)
         self.frameDeltaBox.blockSignals(True)
         self.frameDeltaBox.setRange(1, int(max(1, self.nframes)))
         self.frameDeltaBox.setValue(self.frameDelta)
@@ -738,6 +760,7 @@ class BinaryPlayer(QMainWindow):
     def frame_delta_changed(self):
         self.frameDelta = int(self.frameDeltaBox.value())
         self.frameSlider.setSingleStep(self.frameDelta)
+        self.frameSlider.setPageStep(self.frameDelta * 10)
 
     def go_to_frame(self):
         self.cframe = int(self.frameSlider.value())
