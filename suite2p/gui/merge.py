@@ -12,7 +12,11 @@ from . import masks, io
 from . import utils
 from .. import curation
 from ..detection.stats import roi_stats, median_pix
-from ..extraction.dcnv import oasis
+from ..extraction.dcnv import oasis, preprocess
+from ..extraction.extract import extract_traces
+from ..extraction.masks import create_cell_mask, create_cell_pix, create_neuropil_masks
+from ..io.binary import BinaryFile
+from ..run_s2p import _assign_torch_device
 
 
 def distance_matrix(parent, ilist):
@@ -28,6 +32,81 @@ def distance_matrix(parent, ilist):
     return idist
 
 
+def extraction_weights(parent, cells):
+    """ how much each ROI's trace counts towards a merge of them all
+
+    a trace is its pixels weighted by lam and divided by the total lam, so the
+    trace of the union is the parents' traces recombined in proportion to the
+    lam each was extracted with. Averaging them equally instead -- which is what
+    a plain mean does -- lets a small dim ROI pull as hard on the result as the
+    large bright one it was split off from.
+
+    only the pixels a parent was actually extracted with count, so overlapping
+    pixels, which extraction dropped, are left out of its weight too.
+    """
+    w = np.zeros(len(cells), "float64")
+    for k, n in enumerate(cells):
+        lam = parent.stat[n]["lam"]
+        overlap = parent.stat[n].get("overlap")
+        if overlap is not None and np.shape(overlap) == lam.shape:
+            lam = lam[~overlap]
+        w[k] = lam.sum()
+    if w.sum() <= 0:
+        # nothing to tell the ROIs apart by; fall back to the plain mean
+        return np.full(w.size, 1.0 / max(w.size, 1))
+    return w / w.sum()
+
+
+def deconvolve(parent, dF, device=None):
+    """ spikes from a neuropil-subtracted trace, the way the pipeline does it
+
+    the pipeline baselines a trace before deconvolving it, and merged ROIs used
+    to skip that step, which left their spks on a different footing from every
+    other row of spks.npy.
+    """
+    batch_size = parent.ops["extraction"]["batch_size"]
+    if "dcnv_preprocess" in parent.ops:
+        if device is None:
+            device = _assign_torch_device(parent.ops.get("torch_device", "cpu"))
+        dF = preprocess(F=dF, fs=parent.ops["fs"], batch_size=batch_size,
+                        device=device, **parent.ops["dcnv_preprocess"])
+    return oasis(F=dF, batch_size=batch_size, tau=parent.ops["tau"],
+                 fs=parent.ops["fs"])
+
+
+def pending_merges(parent):
+    """ merged ROIs whose traces are still the provisional weighted combination """
+    if not hasattr(parent, "stat"):
+        return []
+    return [
+        n for n in range(len(parent.stat))
+        if len(parent.stat[n].get("imerge", [])) > 0 and
+        not parent.stat[n].get("merge_extracted", False)
+    ]
+
+
+def update_merge_menu(parent):
+    """ keep the re-extract action showing how many merges are waiting """
+    if not hasattr(parent, "reextractMerge"):
+        return
+    n = len(pending_merges(parent))
+    if n == 0:
+        parent.reextractMerge.setText("&Re-extract merged ROIs from binary")
+    else:
+        parent.reextractMerge.setText("&Re-extract %d merged ROI%s from binary" %
+                                      (n, "" if n == 1 else "s"))
+    parent.reextractMerge.setEnabled(n > 0)
+
+
+def binary_path(parent):
+    """ the registered binary, or None if it is not where the settings say """
+    path = parent.ops.get("reg_file", "")
+    if not path or not os.path.isfile(path):
+        # the usual reason is that the folder was moved after processing
+        path = os.path.join(parent.basename, "data.bin")
+    return path if os.path.isfile(path) else None
+
+
 def do_merge(parent):
     dm = QMessageBox.question(
         parent,
@@ -40,6 +119,7 @@ def do_merge(parent):
         parent.merged.append(parent.imerge)
         parent.update_plot()
         io.save_merge(parent)
+        update_merge_menu(parent)
         print(parent.merged)
         print("merged ROIs")
 
@@ -120,21 +200,31 @@ def merge_activity_masks(parent):
     stat0["chan2_prob"] = -1
     # inmerge
     stat0["inmerge"] = -1
+    # the trace below is the provisional weighted combination; reextract_merges
+    # replaces it with one read from the binary, and flips this
+    stat0["merge_extracted"] = False
+    # which neighbours this footprint overlaps is only worked out at re-extraction
+    stat0["overlap"] = np.zeros(ypix.size, bool)
 
     ### compute activity of merged cells
-    F = F.mean(axis=0)
-    Fneu = Fneu.mean(axis=0)
+    # weighted, not averaged: the footprint above is the parents' raw lam
+    # concatenated, so the trace has to be combined on the same terms or the
+    # mask and the trace end up describing two different ROIs. This is exact
+    # wherever the parents did not overlap each other; `reextract_merges` reads
+    # the binary to settle the rest.
+    w = extraction_weights(parent, merged_cells)[:, np.newaxis]
+    F = (F * w).sum(axis=0)
+    Fneu = (Fneu * w).sum(axis=0)
     if parent.hasred:
-        F_chan2 = F_chan2.mean(axis=0)
-        Fneu_chan2 = Fneu_chan2.mean(axis=0)
+        F_chan2 = (F_chan2 * w).sum(axis=0)
+        Fneu_chan2 = (Fneu_chan2 * w).sum(axis=0)
     dF = F - parent.ops["extraction"]["neuropil_coefficient"] * Fneu
     # activity stats
     stat0["skew"] = stats.skew(dF)
     stat0["std"] = dF.std()
     stat0["snr"] = 1 - 0.5 * np.diff(dF).var() / dF.var()
 
-    spks = oasis(F=dF[np.newaxis, :], batch_size=parent.ops["batch_size"],
-                 tau=parent.ops["tau"], fs=parent.ops["fs"])
+    spks = deconvolve(parent, dF[np.newaxis, :])
 
     ### remove previously merged cell from FOV (do not replace)
     for k in remove_merged:
@@ -199,6 +289,104 @@ def merge_activity_masks(parent):
         masks.remove_roi(parent, n, i0)
     masks.add_roi(parent, len(parent.stat) - 1, i0)
     masks.redraw_masks(parent, ypix, xpix)
+
+
+def reextract_merges(parent):
+    """ replace the provisional merged traces with ones read from the binary
+
+    the weighted combination in `merge_activity_masks` is exact wherever the
+    merged ROIs did not overlap each other, but it cannot recover the pixels
+    they shared -- extraction dropped those from both parents -- and it has no
+    way to produce a neuropil trace for the surround of the union. Reading the
+    binary settles both.
+
+    every pending merge is done in one pass, so the cost is one sweep of the
+    file however many merges have piled up. Merge freely, re-extract once at the
+    end.
+    """
+    cells = pending_merges(parent)
+    if len(cells) == 0:
+        print("no merged ROIs are waiting to be re-extracted")
+        return False
+    path = binary_path(parent)
+    if path is None:
+        print("ERROR: no registered binary found (looked for %s and %s) -- "
+              "merged traces are left as the weighted combination" %
+              (parent.ops.get("reg_file", "<unset>"),
+               os.path.join(parent.basename, "data.bin")))
+        return False
+
+    print("re-extracting %d merged ROI(s) from %s" % (len(cells), path))
+    Ly, Lx = parent.ops["Ly"], parent.ops["Lx"]
+    extraction = parent.ops["extraction"]
+
+    # ROIs a merge consumed are still in stat, sitting underneath the ROI that
+    # replaced them. They must not count as neighbours here, or every pixel of a
+    # merged ROI looks overlapped and its surround looks walled in. Worked out
+    # from imerge rather than inmerge because loading a folder resets inmerge.
+    consumed = set()
+    for n in range(len(parent.stat)):
+        consumed.update(int(k) for k in parent.stat[n].get("imerge", []))
+    active = np.array([n not in consumed for n in range(len(parent.stat))])
+    cover = np.zeros((Ly, Lx), "int32")
+    for n in np.flatnonzero(active):
+        cover[parent.stat[n]["ypix"], parent.stat[n]["xpix"]] += 1
+    for n in cells:
+        stat = parent.stat[n]
+        # >1 means some other surviving ROI claims the pixel as well
+        stat["overlap"] = cover[stat["ypix"], stat["xpix"]] > 1
+
+    cell_masks = [
+        create_cell_mask(parent.stat[n], Ly=Ly, Lx=Lx,
+                         allow_overlap=extraction["allow_overlap"]) for n in cells
+    ]
+    cell_pix = create_cell_pix(parent.stat[active], Ly=Ly, Lx=Lx,
+                               lam_percentile=extraction["lam_percentile"])
+    neuropil_masks = create_neuropil_masks(
+        ypixs=[parent.stat[n]["ypix"] for n in cells],
+        xpixs=[parent.stat[n]["xpix"] for n in cells],
+        cell_pix=cell_pix,
+        inner_neuropil_radius=extraction["inner_neuropil_radius"],
+        min_neuropil_pixels=extraction["min_neuropil_pixels"],
+        circular=extraction["circular_neuropil"],
+    )
+
+    device = _assign_torch_device(parent.ops.get("torch_device", "cpu"))
+    f_reg = BinaryFile(Ly, Lx, path, write=False)
+    F, Fneu = extract_traces(f_reg, cell_masks, neuropil_masks,
+                             batch_size=extraction["batch_size"], device=device)
+    f_reg.close()
+
+    if parent.hasred and parent.ops.get("reg_file_chan2") and os.path.isfile(
+            parent.ops["reg_file_chan2"]):
+        f_reg2 = BinaryFile(Ly, Lx, parent.ops["reg_file_chan2"], write=False)
+        F_chan2, Fneu_chan2 = extract_traces(f_reg2, cell_masks, neuropil_masks,
+                                             batch_size=extraction["batch_size"],
+                                             device=device)
+        f_reg2.close()
+        for k, n in enumerate(cells):
+            parent.F_chan2[n] = F_chan2[k]
+            parent.Fneu_chan2[n] = Fneu_chan2[k]
+
+    dF = F - extraction["neuropil_coefficient"] * Fneu
+    spks = deconvolve(parent, dF, device=device)
+
+    for k, n in enumerate(cells):
+        parent.Fcell[n] = F[k]
+        parent.Fneu[n] = Fneu[k]
+        parent.Spks[n] = spks[k]
+        parent.stat[n]["skew"] = stats.skew(dF[k])
+        parent.stat[n]["std"] = dF[k].std()
+        parent.stat[n]["snr"] = 1 - 0.5 * np.diff(dF[k]).var() / dF[k].var()
+        parent.stat[n]["merge_extracted"] = True
+
+    masks.make_colors(parent)
+    parent.mode_change(parent.activityMode)
+    io.save_merge(parent)
+    update_merge_menu(parent)
+    parent.update_plot()
+    print("re-extracted %d merged ROI(s)" % len(cells))
+    return True
 
 
 class MergeWindow(QDialog):
@@ -275,6 +463,7 @@ class MergeWindow(QDialog):
         parent.merged.append(parent.imerge)
         parent.update_plot()
         io.save_merge(parent)
+        update_merge_menu(parent)
 
         self.cc_row = np.matmul(parent.Fbin[parent.iscell],
                                 parent.Fbin[-1].T) / parent.Fbin.shape[-1]

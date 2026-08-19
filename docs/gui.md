@@ -137,6 +137,7 @@ vice versa this will overwrite the rastermap colors.
 - X = send selected ROI(s) back to unsorted
 - Ctrl+Z = undo the last curation edit, by hand or in bulk
 - Alt+Enter = merge selected ROIs
+- Ctrl+E = re-extract every merged ROI's traces from the registered binary
 
 * note you can also ask the GUI to auto-suggest merges with the Merge>Auto-suggest merges window \*
 
@@ -299,9 +300,29 @@ and other files the original ROIs (that create the ROI) are NOT removed so that
 you retain the original signals and original suite2p output. In the GUI
 ROI view the merged ROIs are shown.
 
-The merging of fluorescence is done by taking the mean of the selected cells’
-fluorescences. The list of merges are available in the stat for you to choose
-alternative strategies for combining signals.
+The merged footprint is the selected ROIs’ pixels with their lam weights
+concatenated, and the merged trace is combined on the same terms: each ROI
+contributes in proportion to the total lam it was extracted with, not equally.
+A plain mean would let a small dim ROI pull as hard on the result as the large
+bright one it was split off from — on real data that is worth up to tens of
+percent of signal when a cell has been split into a body and an edge fragment.
+
+That combination is exact wherever the merged ROIs did not overlap each other,
+but it cannot recover the pixels they shared (extraction dropped those from both
+ROIs) and it cannot produce a neuropil trace for the surround of the union. To
+settle both, run **Merge ROIs > Re-extract merged ROIs from binary** (Ctrl+E),
+which reads the registered binary and replaces the traces, neuropil and spikes
+of every merged ROI. The menu entry counts how many are waiting.
+
+Every pending merge is handled in a single pass over the binary, so the cost is
+one sweep of the file no matter how many merges have piled up: merge freely
+while curating, then re-extract once when the file is done. This needs the
+registered binary to still be present (`reg_file` in the settings, or `data.bin`
+beside the output); without it the merged traces stay as the weighted
+combination.
+
+The list of merges is available in the stat for you to choose alternative
+strategies for combining signals.
 
 ## View registered binary
 
