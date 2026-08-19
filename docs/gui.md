@@ -317,9 +317,17 @@ of every merged ROI. The menu entry counts how many are waiting.
 Every pending merge is handled in a single pass over the binary, so the cost is
 one sweep of the file no matter how many merges have piled up: merge freely
 while curating, then re-extract once when the file is done. This needs the
-registered binary to still be present (`reg_file` in the settings, or `data.bin`
-beside the output); without it the merged traces stay as the weighted
+registered binary to still be present (`data.bin` beside the output, or
+`reg_file` in the settings); without it the merged traces stay as the weighted
 combination.
+
+The binary next to the output is preferred over the `reg_file` path recorded
+when the pipeline ran, because that recorded path is absolute and keeps naming
+the original drive after the folder has been copied. Since the sweep runs at the
+speed of the drive holding the binary, copying a session onto a fast disk and
+opening it there is enough to speed re-extraction up — no settings need editing.
+Symlinking just `data.bin` onto the fast disk works too, and saves copying the
+rest.
 
 The list of merges is available in the stat for you to choose alternative
 strategies for combining signals.

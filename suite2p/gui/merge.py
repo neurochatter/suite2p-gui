@@ -99,12 +99,25 @@ def update_merge_menu(parent):
 
 
 def binary_path(parent):
-    """ the registered binary, or None if it is not where the settings say """
+    """ the registered binary belonging to the folder that is open
+
+    `reg_file` in the settings is an absolute path, baked in when the pipeline
+    ran, so it still names the original drive after the folder has been copied
+    anywhere else. Preferring it means a folder copied onto a fast disk keeps
+    reading the slow one it came from -- silently, since the old path is still
+    valid -- which is the opposite of why the copy was made.
+
+    So take the binary sitting beside the outputs that were actually opened:
+    that is the copy the user chose. Fall back to the recorded path only when
+    there is no binary there, which covers the folders that legitimately keep it
+    elsewhere -- a `fast_disk` scratch drive, or the combined view, whose folder
+    has no binary of its own.
+    """
+    local = os.path.join(parent.basename, "data.bin")
+    if os.path.isfile(local):
+        return local
     path = parent.ops.get("reg_file", "")
-    if not path or not os.path.isfile(path):
-        # the usual reason is that the folder was moved after processing
-        path = os.path.join(parent.basename, "data.bin")
-    return path if os.path.isfile(path) else None
+    return path if path and os.path.isfile(path) else None
 
 
 def do_merge(parent):
