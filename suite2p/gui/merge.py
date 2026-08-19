@@ -2,8 +2,11 @@
 Copyright © 2023 Howard Hughes Medical Institute, Authored by Carsen Stringer and Marius Pachitariu.
 """
 import os
+import sys
+import time
 import numpy as np
 import pyqtgraph as pg
+from tqdm import tqdm
 from qtpy import QtGui
 from qtpy.QtWidgets import QDialog, QLineEdit, QGridLayout, QMessageBox, QLabel, QPushButton, QWidget
 from scipy import stats
@@ -105,6 +108,51 @@ def binary_path(parent):
         # the usual reason is that the folder was moved after processing
         path = os.path.join(parent.basename, "data.bin")
     return path if os.path.isfile(path) else None
+
+
+class ProgressBinary:
+    """ a BinaryFile that draws a progress bar as it is read through
+
+    re-extraction is one pass over the registered binary, which on a full-length
+    session is 150+ GB and takes minutes. It runs on the Qt main thread, so the
+    window is frozen for the whole sweep and there is nothing to distinguish it
+    from a hang. `extract_traces` does report progress, but through `logging` at
+    INFO, and the GUI installs no handler -- so that output is dropped before it
+    reaches the terminal. Rather than configure logging globally, or edit
+    `extract_traces` (which the pipeline shares), count the frames on their way
+    out of the file and draw the bar here.
+
+    `extract_traces` only ever asks a binary for `shape` and a slice of frames,
+    so forwarding those two is enough.
+    """
+
+    def __init__(self, f_reg, desc):
+        self.f_reg = f_reg
+        n_frames, Ly, Lx = f_reg.shape
+        self.t0 = time.time()
+        # counted in bytes rather than frames so the rate reads as MB/s, which
+        # is the number to compare against the drive when this feels slow
+        self.bar = tqdm(total=n_frames * Ly * Lx * 2, desc=desc, unit="B",
+                        unit_scale=True, unit_divisor=1024, mininterval=1.0,
+                        file=sys.stdout)
+
+    @property
+    def shape(self):
+        return self.f_reg.shape
+
+    def __getitem__(self, items):
+        data = self.f_reg[items]
+        self.bar.update(data.nbytes)
+        return data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.bar.close()
+        # tqdm's own elapsed goes with the bar; restate it so the terminal keeps
+        # a plain line saying how long the sweep took
+        print("read %s in %.1fs" % (self.f_reg.filename, time.time() - self.t0))
 
 
 def do_merge(parent):
@@ -353,16 +401,19 @@ def reextract_merges(parent):
 
     device = _assign_torch_device(parent.ops.get("torch_device", "cpu"))
     f_reg = BinaryFile(Ly, Lx, path, write=False)
-    F, Fneu = extract_traces(f_reg, cell_masks, neuropil_masks,
-                             batch_size=extraction["batch_size"], device=device)
+    with ProgressBinary(f_reg, "extracting") as f_prog:
+        F, Fneu = extract_traces(f_prog, cell_masks, neuropil_masks,
+                                 batch_size=extraction["batch_size"], device=device)
     f_reg.close()
 
     if parent.hasred and parent.ops.get("reg_file_chan2") and os.path.isfile(
             parent.ops["reg_file_chan2"]):
         f_reg2 = BinaryFile(Ly, Lx, parent.ops["reg_file_chan2"], write=False)
-        F_chan2, Fneu_chan2 = extract_traces(f_reg2, cell_masks, neuropil_masks,
-                                             batch_size=extraction["batch_size"],
-                                             device=device)
+        with ProgressBinary(f_reg2, "extracting chan2") as f_prog2:
+            F_chan2, Fneu_chan2 = extract_traces(f_prog2, cell_masks,
+                                                 neuropil_masks,
+                                                 batch_size=extraction["batch_size"],
+                                                 device=device)
         f_reg2.close()
         for k, n in enumerate(cells):
             parent.F_chan2[n] = F_chan2[k]

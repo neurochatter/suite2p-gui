@@ -321,6 +321,13 @@ registered binary to still be present (`reg_file` in the settings, or `data.bin`
 beside the output); without it the merged traces stay as the weighted
 combination.
 
+That sweep runs on the GUI thread, so the window will not repaint until it
+finishes — on a full-length session that is minutes, not seconds. Progress is
+printed to the terminal the GUI was launched from, as a bar in MB/s with an
+estimated time remaining; watch that rather than the frozen window. The rate is
+the speed of the drive holding the binary, so a session on a spinning disk takes
+several times longer than the same session on an SSD.
+
 The list of merges is available in the stat for you to choose alternative
 strategies for combining signals.
 
