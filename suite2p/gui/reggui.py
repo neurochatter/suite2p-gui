@@ -30,6 +30,20 @@ class JumpToClickStyle(QProxyStyle):
     clicking the bar looks like nothing happened at all.
     """
 
+    _shared = None
+
+    @classmethod
+    def shared(cls):
+        """One instance per process.
+
+        setStyle() does not take ownership, so the style has to outlive every
+        widget it is applied to; a per-window instance would be at the mercy of
+        the order Python collects the window and its slider in.
+        """
+        if cls._shared is None:
+            cls._shared = cls()
+        return cls._shared
+
     def styleHint(self, hint, option=None, widget=None, returnData=None):
         if hint == QStyle.SH_Slider_AbsoluteSetButtons:
             return int(QtCore.Qt.LeftButton)
@@ -56,7 +70,8 @@ class BinaryPlayer(QMainWindow):
         self.win = pg.GraphicsLayoutWidget()
         self.win.move(600, 0)
         self.win.resize(1000, 500)
-        self.l0.addWidget(self.win, 1, 2, 13, 14)
+        # stop at row 12 so row 13 belongs to the frame slider alone
+        self.l0.addWidget(self.win, 1, 2, 12, 14)
         layout = self.win.ci.layout
         self.loaded = False
         self.zloaded = False
@@ -169,14 +184,16 @@ class BinaryPlayer(QMainWindow):
         self.frameSlider.setTracking(True)
         self.frameSlider.setFocusPolicy(QtCore.Qt.NoFocus)
         # click the groove to jump there, then keep dragging from that point
-        self.frameSliderStyle = JumpToClickStyle()
-        self.frameSlider.setStyle(self.frameSliderStyle)
+        self.frameSlider.setStyle(JumpToClickStyle.shared())
         self.frameDelta = 10
         self.l0.addWidget(QLabel(""), 12, 0, 1, 1)
         self.l0.setRowStretch(12, 1)
         self.l0.addWidget(self.frameLabel, 13, 0, 1, 2)
         self.l0.addWidget(self.frameNumber, 14, 0, 1, 2)
-        self.l0.addWidget(self.frameSlider, 13, 2, 14, 13)
+        # one row, not 14: a tall span centres this thin widget over the rows
+        # below, and the labels there -- added later, so stacked on top -- then
+        # swallow every click that lands on the overlap
+        self.l0.addWidget(self.frameSlider, 13, 2, 1, 13)
         self.l0.addWidget(QLabel(""), 14, 1, 1, 1)
         ll = QLabel("(when paused, left/right arrow keys can move slider)")
         ll.setStyleSheet("color: white;")
