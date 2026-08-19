@@ -162,7 +162,16 @@ def mergebar(parent):
     parent.saveMerge = QAction("&Append merges to npy files", parent)
     parent.saveMerge.triggered.connect(lambda: io.save_merge(parent))
     parent.saveMerge.setEnabled(False)
+    # merging leaves a provisional trace behind; this reads the binary and
+    # replaces every one of them in a single pass. Bound to a shortcut because
+    # it is meant to be run routinely, once a file is done being merged
+    parent.reextractMerge = QAction("&Re-extract merged ROIs from binary", parent)
+    parent.reextractMerge.setShortcut("Ctrl+E")
+    parent.reextractMerge.triggered.connect(lambda: merge.reextract_merges(parent))
+    parent.reextractMerge.setEnabled(False)
+    parent.addAction(parent.reextractMerge)
     merge_menu.addAction(parent.sugMerge)
+    merge_menu.addAction(parent.reextractMerge)
     merge_menu.addAction(parent.saveMerge)
 
 

@@ -35,6 +35,9 @@ def make_masks_and_enable_buttons(parent):
     parent.saveNWB.setEnabled(True)
     parent.saveMerge.setEnabled(True)
     parent.sugMerge.setEnabled(True)
+    # imported here: merge imports io, so the dependency only works one way
+    from . import merge
+    merge.update_merge_menu(parent)
     parent.manual.setEnabled(True)
     parent.bloaded = False
     parent.ROI_remove()
