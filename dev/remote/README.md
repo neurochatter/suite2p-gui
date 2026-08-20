@@ -41,6 +41,27 @@ dev/remote/s2p-vnc start        # starts the desktop and launches suite2p
 
 `start` prints the address to connect to, e.g. `100.100.207.24:5902`.
 
+## Running the script
+
+The examples below are written **from the repository root**. Three ways to invoke it:
+
+```bash
+dev/remote/s2p-vnc status       # from the repo root
+./s2p-vnc status                # from inside dev/remote -- the ./ is required,
+                                # because . is not on PATH on Linux
+s2p-vnc status                  # from anywhere, after the symlink below
+```
+
+To get the bare command, link it onto your PATH once (`~/.local/bin` is added by
+Ubuntu's default `~/.profile` when it exists):
+
+```bash
+ln -s "$PWD/dev/remote/s2p-vnc" ~/.local/bin/s2p-vnc
+```
+
+The script resolves its own location with `readlink -f`, so it still finds
+`xstartup` and `openbox-menu.xml` in the repo when called through that symlink.
+
 ## Daily use
 
 ```bash

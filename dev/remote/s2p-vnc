@@ -10,7 +10,9 @@
 #
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# readlink -f so the script still finds xstartup/openbox-menu.xml when it is
+# invoked through a symlink (e.g. ~/.local/bin/s2p-vnc -> dev/remote/s2p-vnc).
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 DISP="${S2P_VNC_DISPLAY:-2}"
 GEOMETRY="${S2P_VNC_GEOMETRY:-2560x1440}"
 CONDA_ENV="${S2P_VNC_ENV:-s2p-dev}"
