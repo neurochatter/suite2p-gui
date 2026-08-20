@@ -6,7 +6,8 @@
 # machine holding the registered binaries and only pixels cross the network.
 # See README.md in this directory.
 #
-#   s2p-vnc start | stop | restart | status | gui | restore | password
+#   s2p-vnc start | stop | restart | status | gui | log [-f] | term
+#           | config | restore | password
 #
 set -euo pipefail
 
@@ -18,6 +19,7 @@ GEOMETRY="${S2P_VNC_GEOMETRY:-2560x1440}"
 CONDA_ENV="${S2P_VNC_ENV:-s2p-dev}"
 ENV_PYTHON="${S2P_VNC_PYTHON:-$HOME/anaconda3/envs/$CONDA_ENV/bin/python}"
 PORT=$((5900 + DISP))
+LOG="$HOME/.vnc/suite2p-$DISP.log"
 
 die() { echo "s2p-vnc: $*" >&2; exit 1; }
 
@@ -39,6 +41,21 @@ try '$0 status', or set S2P_VNC_DISPLAY)"
     fi
 }
 
+# gnome-terminal is a D-Bus activated client. The VNC session runs under its own
+# private bus (dbus-run-session in xstartup), so a terminal launched from outside
+# that session has no way to reach it -- it fails, or quietly starts a second
+# server. Lift the address out of the openbox process running on this display.
+session_bus() {
+    local p env
+    for p in $(pgrep -u "$USER" -x openbox 2>/dev/null); do
+        env="$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null)" || continue
+        if printf '%s\n' "$env" | grep -qx "DISPLAY=:$DISP"; then
+            printf '%s\n' "$env" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p'
+            return
+        fi
+    done
+}
+
 install_config() {
     mkdir -p "$HOME/.vnc" "$HOME/.config/openbox"
     install -m 755 "$HERE/xstartup" "$HOME/.vnc/xstartup"
@@ -54,8 +71,19 @@ install_config() {
         sed -i 's|<middle>no</middle>|<middle>yes</middle>|' \
             "$HOME/.config/openbox/rc.xml"
     fi
-    sed "s|__PYTHON__|$ENV_PYTHON|" "$HERE/openbox-menu.xml" \
-        > "$HOME/.config/openbox/menu.xml"
+    sed -e "s|__PYTHON__|$ENV_PYTHON|g" -e "s|__LOG__|$LOG|g" \
+        "$HERE/openbox-menu.xml" > "$HOME/.config/openbox/menu.xml"
+}
+
+# Refresh ~/.vnc/xstartup and the openbox menu from the copies in this repo,
+# without restarting the desktop. xstartup only takes effect on the next start;
+# the menu is picked up by openbox --reconfigure immediately.
+cmd_config() {
+    install_config
+    if [ -e "/tmp/.X11-unix/X$DISP" ]; then
+        DISPLAY=":$DISP" openbox --reconfigure && echo "openbox reconfigured on :$DISP"
+    fi
+    echo "config installed from $HERE"
 }
 
 cmd_password() {
@@ -97,10 +125,37 @@ sudo apt install tigervnc-standalone-server tigervnc-common openbox"
 
 cmd_gui() {
     [ -e "/tmp/.X11-unix/X$DISP" ] || die "display :$DISP is not running -- '$0 start'"
-    DISPLAY=":$DISP" nohup "$ENV_PYTHON" -m suite2p \
-        >"$HOME/.vnc/suite2p-$DISP.log" 2>&1 &
+    DISPLAY=":$DISP" nohup "$ENV_PYTHON" -m suite2p >>"$LOG" 2>&1 &
     disown
-    echo "suite2p starting on :$DISP (log: ~/.vnc/suite2p-$DISP.log)"
+    echo "suite2p starting on :$DISP (output: $LOG)"
+}
+
+# suite2p prints things worth reading -- Ctrl+E re-extraction progress, merge
+# diagnostics, load errors. The GUI is launched detached, so that output goes to
+# $LOG rather than to a terminal. These two put it back in front of you.
+cmd_log() {
+    [ -f "$LOG" ] || die "no output yet at $LOG -- has suite2p been started?"
+    if [ "${1:-}" = "-f" ]; then
+        tail -n 200 -f "$LOG"
+    else
+        tail -n 200 "$LOG"
+    fi
+}
+
+# Same thing, but as a window inside the VNC desktop next to the GUI.
+cmd_term() {
+    if [ ! -e "/tmp/.X11-unix/X$DISP" ]; then
+        die "display :$DISP is not running -- '$0 start'"
+    fi
+    command -v gnome-terminal >/dev/null || die "gnome-terminal not found"
+    touch "$LOG"
+    local bus; bus="$(session_bus)"
+    [ -n "$bus" ] || echo "s2p-vnc: warning: no session bus found for :$DISP" >&2
+    DISPLAY=":$DISP" DBUS_SESSION_BUS_ADDRESS="$bus" \
+        nohup gnome-terminal --title "suite2p output" \
+              -- bash -c "tail -n 500 -f '$LOG'" >/dev/null 2>&1 &
+    disown
+    echo "terminal opened on :$DISP, following $LOG"
 }
 
 cmd_stop() {
@@ -150,8 +205,11 @@ case "${1:-}" in
     restart)  cmd_stop || true; sleep 1; cmd_start ;;
     status)   cmd_status ;;
     gui)      cmd_gui ;;
+    log)      cmd_log "${2:-}" ;;
+    term)     cmd_term ;;
+    config)   cmd_config ;;
     restore)  cmd_restore ;;
     password) cmd_password ;;
-    *) echo "usage: $(basename "$0") {start|stop|restart|status|gui|restore|password}" >&2
+    *) echo "usage: $(basename "$0") {start|stop|restart|status|gui|log [-f]|term|config|restore|password}" >&2
        exit 2 ;;
 esac

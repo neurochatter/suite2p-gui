@@ -12,7 +12,15 @@
 <menu id="root-menu" label="suite2p">
   <item label="suite2p (s2p-dev)">
     <action name="Execute">
-      <command>__PYTHON__ -m suite2p</command>
+      <!-- redirected to the same file s2p-vnc log/term read, so terminal output
+           is available however suite2p was started. Without this it lands in the
+           Xtigervnc log mixed in with X server noise. -->
+      <command>bash -c "__PYTHON__ -m suite2p &gt;&gt; __LOG__ 2&gt;&amp;1"</command>
+    </action>
+  </item>
+  <item label="suite2p output">
+    <action name="Execute">
+      <command>gnome-terminal --title "suite2p output" -- bash -c "tail -n 500 -f __LOG__"</command>
     </action>
   </item>
   <item label="Terminal">

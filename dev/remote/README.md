@@ -68,9 +68,29 @@ The script resolves its own location with `readlink -f`, so it still finds
 dev/remote/s2p-vnc start        # start desktop + GUI
 dev/remote/s2p-vnc status       # desktop size, bind address, clients, window list
 dev/remote/s2p-vnc gui          # launch another suite2p on the running desktop
+dev/remote/s2p-vnc log          # last 200 lines of suite2p's terminal output
+dev/remote/s2p-vnc log -f       # ...and follow it
+dev/remote/s2p-vnc term         # same output, in a window on the VNC desktop
+dev/remote/s2p-vnc config       # reinstall xstartup/menu from the repo copies
 dev/remote/s2p-vnc restore      # un-minimise windows (see Troubleshooting)
 dev/remote/s2p-vnc stop         # kill the desktop and everything on it
 ```
+
+### Seeing terminal output
+
+suite2p prints things worth reading — `Ctrl+E` re-extraction progress, merge
+diagnostics, load errors — but the GUI is launched detached, so there is no
+terminal attached to it. Output goes to `~/.vnc/suite2p-<display>.log` instead.
+
+- **`s2p-vnc log -f`** follows it from any shell, including over plain SSH with no
+  VNC client running. This is the one to use while a long `Ctrl+E` is grinding.
+- **`s2p-vnc term`** opens a *suite2p output* window on the VNC desktop next to the
+  GUI, which is the closest thing to the terminal you'd have launched it from
+  locally. The same entry is on the desktop's right-click menu.
+
+Launching from the desktop menu redirects to that same file, so the log is complete
+however suite2p was started. `config` is what installs that menu on an
+already-running desktop — `start` only installs it when creating a new one.
 
 Environment overrides: `S2P_VNC_DISPLAY` (default 2), `S2P_VNC_GEOMETRY`
 (default 2560x1440), `S2P_VNC_ENV` (default `s2p-dev`), `S2P_VNC_PYTHON`.
