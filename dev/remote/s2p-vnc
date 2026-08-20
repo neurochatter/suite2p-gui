@@ -6,7 +6,7 @@
 # machine holding the registered binaries and only pixels cross the network.
 # See README.md in this directory.
 #
-#   s2p-vnc start | stop | restart | status | gui | log [-f] | term
+#   s2p-vnc start | stop | restart | status | gui [-t] | log [-f] | term
 #           | config | restore | password
 #
 set -euo pipefail
@@ -123,11 +123,37 @@ sudo apt install tigervnc-standalone-server tigervnc-common openbox"
     cmd_gui
 }
 
+# python -u matters more than it looks. Redirected to a file, stdout is block
+# buffered, so every print() -- reggui's "playing"/"paused", the load messages --
+# sits in a 8 KB buffer until the process exits and never reaches the log. Only
+# stderr gets through, because Python line buffers that even when redirected,
+# which is why the pynwb logger.warning was the one line that ever showed up.
 cmd_gui() {
-    [ -e "/tmp/.X11-unix/X$DISP" ] || die "display :$DISP is not running -- '$0 start'"
-    DISPLAY=":$DISP" nohup "$ENV_PYTHON" -m suite2p >>"$LOG" 2>&1 &
+    if [ ! -e "/tmp/.X11-unix/X$DISP" ]; then
+        die "display :$DISP is not running -- '$0 start'"
+    fi
+    if [ "${1:-}" = "-t" ]; then
+        cmd_gui_term
+        return
+    fi
+    DISPLAY=":$DISP" nohup "$ENV_PYTHON" -u -m suite2p >>"$LOG" 2>&1 &
     disown
-    echo "suite2p starting on :$DISP (output: $LOG)"
+    echo "suite2p starting on :$DISP (output: $LOG -- 's2p-vnc log -f' to watch)"
+}
+
+# suite2p attached to a real terminal window on the VNC desktop, the way you
+# would run it locally. tee keeps $LOG working as well. Note that closing the
+# terminal kills the GUI with it -- that is the trade for having them attached.
+cmd_gui_term() {
+    command -v gnome-terminal >/dev/null || die "gnome-terminal not found"
+    local bus; bus="$(session_bus)"
+    [ -n "$bus" ] || echo "s2p-vnc: warning: no session bus found for :$DISP" >&2
+    DISPLAY=":$DISP" DBUS_SESSION_BUS_ADDRESS="$bus" \
+        nohup gnome-terminal --title "suite2p" \
+              -- bash -c "'$ENV_PYTHON' -u -m suite2p 2>&1 | tee -a '$LOG'" \
+        >/dev/null 2>&1 &
+    disown
+    echo "suite2p starting on :$DISP in its own terminal window"
 }
 
 # suite2p prints things worth reading -- Ctrl+E re-extraction progress, merge
@@ -204,12 +230,12 @@ case "${1:-}" in
     stop)     cmd_stop ;;
     restart)  cmd_stop || true; sleep 1; cmd_start ;;
     status)   cmd_status ;;
-    gui)      cmd_gui ;;
+    gui)      cmd_gui "${2:-}" ;;
     log)      cmd_log "${2:-}" ;;
     term)     cmd_term ;;
     config)   cmd_config ;;
     restore)  cmd_restore ;;
     password) cmd_password ;;
-    *) echo "usage: $(basename "$0") {start|stop|restart|status|gui|log [-f]|term|config|restore|password}" >&2
+    *) echo "usage: $(basename "$0") {start|stop|restart|status|gui [-t]|log [-f]|term|config|restore|password}" >&2
        exit 2 ;;
 esac

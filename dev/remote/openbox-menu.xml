@@ -15,7 +15,12 @@
       <!-- redirected to the same file s2p-vnc log/term read, so terminal output
            is available however suite2p was started. Without this it lands in the
            Xtigervnc log mixed in with X server noise. -->
-      <command>bash -c "__PYTHON__ -m suite2p &gt;&gt; __LOG__ 2&gt;&amp;1"</command>
+      <command>bash -c "__PYTHON__ -u -m suite2p &gt;&gt; __LOG__ 2&gt;&amp;1"</command>
+    </action>
+  </item>
+  <item label="suite2p (with terminal)">
+    <action name="Execute">
+      <command>gnome-terminal --title "suite2p" -- bash -c "__PYTHON__ -u -m suite2p 2&gt;&amp;1 | tee -a __LOG__"</command>
     </action>
   </item>
   <item label="suite2p output">

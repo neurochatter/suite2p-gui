@@ -68,6 +68,7 @@ The script resolves its own location with `readlink -f`, so it still finds
 dev/remote/s2p-vnc start        # start desktop + GUI
 dev/remote/s2p-vnc status       # desktop size, bind address, clients, window list
 dev/remote/s2p-vnc gui          # launch another suite2p on the running desktop
+dev/remote/s2p-vnc gui -t       # ...attached to its own terminal window
 dev/remote/s2p-vnc log          # last 200 lines of suite2p's terminal output
 dev/remote/s2p-vnc log -f       # ...and follow it
 dev/remote/s2p-vnc term         # same output, in a window on the VNC desktop
@@ -85,8 +86,20 @@ terminal attached to it. Output goes to `~/.vnc/suite2p-<display>.log` instead.
 - **`s2p-vnc log -f`** follows it from any shell, including over plain SSH with no
   VNC client running. This is the one to use while a long `Ctrl+E` is grinding.
 - **`s2p-vnc term`** opens a *suite2p output* window on the VNC desktop next to the
-  GUI, which is the closest thing to the terminal you'd have launched it from
-  locally. The same entry is on the desktop's right-click menu.
+  GUI, tailing the same file.
+- **`s2p-vnc gui -t`** instead launches suite2p *inside* a terminal window, the way
+  you'd run it locally, and `tee`s to the log as well. The trade-off is that they
+  are attached: **closing that terminal kills the GUI.**
+
+All three are on the desktop's right-click menu too.
+
+Everything is launched with **`python -u`**, and that is load-bearing. Redirected to
+a file, stdout is block buffered, so `print()` output — reggui's `playing`/`paused`,
+the merge and load messages — sits in an 8 KB buffer and reaches the log only when
+the process *exits*. stderr is line buffered even when redirected, which is why a
+`logger.warning` like the pynwb notice would be the only thing that ever appeared.
+If you ever see a log that stops after the pynwb line, something launched suite2p
+without `-u`.
 
 Launching from the desktop menu redirects to that same file, so the log is complete
 however suite2p was started. `config` is what installs that menu on an
