@@ -1,0 +1,10 @@
+#!/bin/sh
+# Session for the headless suite2p VNC display.
+#
+# Deliberately minimal: no gnome-session, which pulls in a session manager that
+# fights the VNC display. dbus-run-session gives a private bus so gnome-terminal
+# (the only terminal installed on galaxybrain) can start -- without it it dies on
+# a GDBus proxy error. Absolute path because PATH here is not the login PATH and
+# conda's copy of dbus-run-session must not win.
+unset SESSION_MANAGER
+exec /usr/bin/dbus-run-session -- openbox-session

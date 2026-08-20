@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+#
+# s2p-vnc -- start/stop a headless TigerVNC desktop running the suite2p GUI.
+#
+# The point of this setup is that data.bin never moves: the GUI runs on the
+# machine holding the registered binaries and only pixels cross the network.
+# See README.md in this directory.
+#
+#   s2p-vnc start | stop | restart | status | gui | restore | password
+#
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DISP="${S2P_VNC_DISPLAY:-2}"
+GEOMETRY="${S2P_VNC_GEOMETRY:-2560x1440}"
+CONDA_ENV="${S2P_VNC_ENV:-s2p-dev}"
+ENV_PYTHON="${S2P_VNC_PYTHON:-$HOME/anaconda3/envs/$CONDA_ENV/bin/python}"
+PORT=$((5900 + DISP))
+
+die() { echo "s2p-vnc: $*" >&2; exit 1; }
+
+# The VNC server must bind somewhere reachable but not public. The tailnet
+# address is authenticated and encrypted before VNC's own auth even applies.
+bind_addr() {
+    if command -v tailscale >/dev/null 2>&1; then
+        local ip; ip="$(tailscale ip -4 2>/dev/null | head -1)"
+        [ -n "$ip" ] && { echo "$ip"; return; }
+    fi
+    echo "127.0.0.1"
+}
+
+# :1 is the physical GNOME session on galaxybrain -- check, never assume.
+check_display_free() {
+    if [ -e "/tmp/.X11-unix/X$DISP" ]; then
+        die "display :$DISP is already in use (is a session already running? \
+try '$0 status', or set S2P_VNC_DISPLAY)"
+    fi
+}
+
+install_config() {
+    mkdir -p "$HOME/.vnc" "$HOME/.config/openbox"
+    install -m 755 "$HERE/xstartup" "$HOME/.vnc/xstartup"
+
+    # Ubuntu's stock rc.xml lists /var/lib/openbox/debian-menu.xml first. That
+    # file does not exist unless the `menu` package is installed, and its absence
+    # breaks the whole root menu -- right-clicking the desktop does nothing and
+    # the log fills with "Unable to find a valid menu file". Drop the line.
+    if [ ! -f "$HOME/.config/openbox/rc.xml" ]; then
+        cp /etc/xdg/openbox/rc.xml "$HOME/.config/openbox/rc.xml"
+        sed -i '\|<file>/var/lib/openbox/debian-menu.xml</file>|d' \
+            "$HOME/.config/openbox/rc.xml"
+        sed -i 's|<middle>no</middle>|<middle>yes</middle>|' \
+            "$HOME/.config/openbox/rc.xml"
+    fi
+    sed "s|__PYTHON__|$ENV_PYTHON|" "$HERE/openbox-menu.xml" \
+        > "$HOME/.config/openbox/menu.xml"
+}
+
+cmd_password() {
+    [ -f "$HOME/.vnc/passwd" ] && echo "overwriting existing $HOME/.vnc/passwd"
+    vncpasswd "$HOME/.vnc/passwd"
+    chmod 600 "$HOME/.vnc/passwd"
+}
+
+cmd_start() {
+    command -v tigervncserver >/dev/null || die "tigervncserver not found -- \
+sudo apt install tigervnc-standalone-server tigervnc-common openbox"
+    [ -f "$HOME/.vnc/passwd" ] || die "no VNC password set -- run '$0 password'"
+    [ -x "$ENV_PYTHON" ] || die "python not found at $ENV_PYTHON (set S2P_VNC_PYTHON)"
+    check_display_free
+    install_config
+
+    local addr; addr="$(bind_addr)"
+
+    # SecurityTypes matters, and not only for security: Ubuntu's tigervncserver
+    # silently rewrites -localhost no to -localhost=1 whenever the security type
+    # is unencrypted, so plain VncAuth can ONLY ever bind to loopback. TLSVnc
+    # satisfies that policy and encrypts the stream. Verify with 'status' --
+    # the "New Xtigervnc server" message is printed either way.
+    tigervncserver ":$DISP" \
+        -geometry "$GEOMETRY" -depth 24 \
+        -localhost no -interface "$addr" -rfbport "$PORT" \
+        -SecurityTypes TLSVnc -PasswordFile "$HOME/.vnc/passwd" \
+        -xstartup "$HOME/.vnc/xstartup" \
+        -desktop "suite2p-$(hostname)" >/dev/null
+
+    sleep 2
+    if ! ss -tln 2>/dev/null | grep -q "$addr:$PORT"; then
+        die "server started but is not listening on $addr:$PORT -- run '$0 status'"
+    fi
+    echo "VNC session up:  $addr:$PORT   (display :$DISP, $GEOMETRY, TLSVnc)"
+    echo "Launching suite2p..."
+    cmd_gui
+}
+
+cmd_gui() {
+    [ -e "/tmp/.X11-unix/X$DISP" ] || die "display :$DISP is not running -- '$0 start'"
+    DISPLAY=":$DISP" nohup "$ENV_PYTHON" -m suite2p \
+        >"$HOME/.vnc/suite2p-$DISP.log" 2>&1 &
+    disown
+    echo "suite2p starting on :$DISP (log: ~/.vnc/suite2p-$DISP.log)"
+}
+
+cmd_stop() {
+    tigervncserver -kill ":$DISP" 2>&1 | tail -1
+}
+
+cmd_status() {
+    if [ ! -e "/tmp/.X11-unix/X$DISP" ]; then
+        echo "display :$DISP     not running"
+        return
+    fi
+    local size; size="$(DISPLAY=":$DISP" xdpyinfo 2>/dev/null \
+        | awk '/dimensions:/{print $2}')"
+    echo "display :$DISP     running, desktop $size"
+    echo "listening:      $(ss -tln 2>/dev/null | awk -v p=":$PORT" \
+        '$4 ~ p {print $4}' | paste -sd' ' -)"
+    local clients
+    clients="$(ss -tn state established "( sport = :$PORT )" 2>/dev/null \
+        | awk 'NR>1{print $5}' | paste -sd' ' -)"
+    echo "clients:        ${clients:-none}"
+    echo "windows:"
+    DISPLAY=":$DISP" xprop -root _NET_CLIENT_LIST 2>/dev/null \
+        | sed 's/.*# //' | tr -d ' ' | tr ',' '\n' | while read -r id; do
+        [ -n "$id" ] || continue
+        printf "  %-12s %-9s %s\n" "$id" \
+            "$(DISPLAY=":$DISP" xprop -id "$id" WM_STATE 2>/dev/null \
+               | sed -n 's/.*window state: //p')" \
+            "$(DISPLAY=":$DISP" xprop -id "$id" WM_NAME 2>/dev/null | cut -d'"' -f2)"
+    done
+}
+
+# Recover a window that was minimised. Openbox's window list (right-click the
+# desktop, or middle-click) does the same thing interactively.
+cmd_restore() {
+    local ids
+    ids="$(DISPLAY=":$DISP" xprop -root _NET_CLIENT_LIST 2>/dev/null \
+        | sed 's/.*# //' | tr -d ' ' | tr ',' '\n')"
+    [ -n "$ids" ] || die "no windows on :$DISP"
+    for id in $ids; do
+        python3 "$HERE/restore-window.py" ":$DISP" "$id"
+    done
+}
+
+case "${1:-}" in
+    start)    cmd_start ;;
+    stop)     cmd_stop ;;
+    restart)  cmd_stop || true; sleep 1; cmd_start ;;
+    status)   cmd_status ;;
+    gui)      cmd_gui ;;
+    restore)  cmd_restore ;;
+    password) cmd_password ;;
+    *) echo "usage: $(basename "$0") {start|stop|restart|status|gui|restore|password}" >&2
+       exit 2 ;;
+esac
