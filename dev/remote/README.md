@@ -175,10 +175,3 @@ If playback ever feels choppy, in order: drop Quality 8 → 6 (roughly halves th
 bytes), then reconsider `reggui.py:586`, which hardcodes playback at **5× real-time**
 (`1/fs*1000/5` → 100 fps on a 20 Hz recording). Capping that at real-time is worth
 5× on its own.
-
-## Not yet verified
-
-A merge plus `Ctrl+E` re-extraction has never been run through this setup. It reads
-the whole binary, takes ~14 min on a full session, and freezes the GUI throughout.
-The Xvnc session surviving that is sound by design — the X server and the app are
-independent of any viewer — but it has not been demonstrated end to end.
