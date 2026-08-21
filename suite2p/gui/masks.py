@@ -129,6 +129,10 @@ def hsv2rgb(cols):
 # range of its own to offer
 AUTO_PCT = 2.0
 
+# "J: classifier, cell prob=". Unlike every other stat-derived colour this one
+# is not a key of `stat`, so it has to be filled from `parent.probcell`.
+CLASSIFIER_COLOR = 6
+
 
 def set_color_stat(parent, c, raw, lo=None, hi=None, repaint=True, blank=None):
     """ record the raw per-ROI statistic behind colour c, then draw it
@@ -177,6 +181,23 @@ def apply_color_range(parent, c, repaint=True):
         rgb_masks(parent, col, c)
 
 
+def set_class_color(parent, repaint=True):
+    """ draw the classifier colour from the current cell probabilities
+
+    Ranged on the actual min and max rather than a percentile clip: the
+    probabilities already span the full 0-1 the colormap is there to show, and
+    clipping the ends throws away the confident calls at both.
+    """
+    istat = np.asarray(getattr(parent, "probcell", []), np.float64).flatten()
+    if istat.size != len(parent.stat):
+        # a probability per ROI, or nothing: a scale that does not line up with
+        # the ROIs colours them by the wrong numbers, which is worse than
+        # leaving this colour unpainted
+        return
+    set_color_stat(parent, CLASSIFIER_COLOR, istat, istat.min(), istat.max(),
+                   repaint=repaint)
+
+
 def make_colors(parent):
     ncells = len(parent.stat)
     ncolors = len(parent.color_names)
@@ -209,6 +230,15 @@ def make_colors(parent):
     # these only fill in the colour tables
     for b, names in enumerate(parent.color_names[:-3]):
         if b == 0:
+            continue
+        if b == CLASSIFIER_COLOR:
+            # the classifier probability is an array of its own, not a stat
+            # key, so the lookup below found nothing and left this colour a
+            # field of zeros. Only the load path called class_masks to put the
+            # probabilities back, which meant every merge and every
+            # re-extraction -- both of which call make_colors -- repainted the
+            # colour flat until the folder was next opened.
+            set_class_color(parent, repaint=False)
             continue
         istat = np.zeros(ncells)
         if names in parent.stat[0]:
