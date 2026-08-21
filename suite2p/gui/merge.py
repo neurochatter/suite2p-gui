@@ -104,14 +104,118 @@ def append_trace(parent, name, row):
     setattr(parent, name, buf[:n + 1])
 
 
+def consumed_rois(parent):
+    """ ROIs a merge has retired: still rows of stat, but replaced in the FOV
+
+    read out of `imerge` rather than `inmerge` because `io.load` resets
+    `inmerge`, which makes `imerge` the only record of a retirement that
+    survives a reload.
+    """
+    consumed = set()
+    for n in range(len(parent.stat)):
+        consumed.update(int(k) for k in parent.stat[n].get("imerge", []))
+    return consumed
+
+
+def expand_selection(parent, ilist):
+    """ split a merge selection into the ROIs to build from and the ROIs to retire
+
+    merging onto an already-merged ROI has to rebuild the union from the
+    *original* ROIs: their traces are the ones extraction produced, while the
+    intermediate's is already a combination of them, and feeding that back in
+    would count the same pixels twice.
+
+    `retire` is everything the merge takes off the table -- those originals plus
+    every intermediate in the selection -- and it is what goes into the new
+    ROI's `imerge`, because that key is what every reader of a retirement
+    consults: `masks.init_masks` to decide what to draw, `consumed_rois` to work
+    out which ROIs are still real neighbours. Leaving the intermediate out of it
+    left a duplicate of the merge on top of it, counted as a cell and
+    re-extracted from zero pixels.
+    """
+    build, retire = [], []
+    for n in ilist:
+        n = int(n)
+        retire.append(n)
+        # `imerge` is transitive, so a merge of a merge of a merge still lists
+        # the originals directly and this never has to recurse
+        members = [int(k) for k in parent.stat[n]["imerge"]]
+        if len(members) > 0:
+            retire.extend(members)
+            build.extend(k for k in members if len(parent.stat[k]["imerge"]) == 0)
+        else:
+            build.append(n)
+    return np.unique(np.array(build)), np.unique(np.array(retire))
+
+
+def normalize_retirements(parent):
+    """ make a folder saved before this was tightened up agree about retirements
+
+    Two things used to leave an ROI that a merge had replaced still looking live
+    -- present in a panel count and in iscell.npy, while the FOV never draws it:
+
+    * curating a merge pushed its own state onto its members, so marking a merge
+      as a cell marked every ROI underneath it a cell as well;
+    * merging onto an already-merged ROI left that intermediate out of the new
+      ROI's `imerge`, so nothing recorded that it had been replaced, and
+      re-extraction went on treating it as a live neighbour lying exactly on top
+      of the ROI that replaced it.
+
+    Both are repaired on load rather than left for the next save, so the counts
+    a folder opens with are the ones it should have had. An intermediate is
+    recognised by its `imerge` being a strict subset of another merge's: that
+    can only happen when the second merge was built out of the first.
+
+    returns (intermediates folded in, ROIs put back into retirement).
+    """
+    members = {n: set(int(k) for k in parent.stat[n].get("imerge", []))
+               for n in range(len(parent.stat))
+               if len(parent.stat[n].get("imerge", [])) > 0}
+
+    # the merge that replaced each intermediate: the smallest one whose members
+    # strictly contain its own. Strict containment can never cycle, so walking
+    # the chain upwards always terminates.
+    replaced_by = {}
+    for n, mine in members.items():
+        owner = None
+        for m, theirs in members.items():
+            if m != n and mine < theirs and (owner is None or theirs < members[owner]):
+                owner = m
+        if owner is not None:
+            replaced_by[n] = owner
+
+    adopted = 0
+    for n in replaced_by:
+        m = replaced_by.get(n)
+        while m is not None:
+            # `imerge` is transitive, so every merge above n has to list it
+            if n not in members[m]:
+                members[m].add(n)
+                parent.stat[m]["imerge"] = np.array(sorted(members[m]))
+                adopted += 1
+            m = replaced_by.get(m)
+
+    consumed = consumed_rois(parent)
+    revived = [n for n in consumed if parent.cellstate[n] != curation.NOTCELL]
+    for n in revived:
+        parent.cellstate[n] = curation.NOTCELL
+        parent.iscell[n] = False
+    if adopted:
+        print("folded %d merged ROI(s) into the merge that replaced them" % adopted)
+    if revived:
+        print("retired %d ROI(s) that a merge had already replaced" % len(revived))
+    return adopted, len(revived)
+
+
 def pending_merges(parent):
     """ merged ROIs whose traces are still the provisional weighted combination """
     if not hasattr(parent, "stat"):
         return []
+    consumed = consumed_rois(parent)
     return [
         n for n in range(len(parent.stat))
         if len(parent.stat[n].get("imerge", [])) > 0 and
-        not parent.stat[n].get("merge_extracted", False)
+        not parent.stat[n].get("merge_extracted", False) and n not in consumed
     ]
 
 
@@ -217,16 +321,7 @@ def merge_activity_masks(parent):
 
     probcell = []
     probredcell = []
-    merged_cells = []
-    remove_merged = []
-    for n in np.array(parent.imerge):
-        if len(parent.stat[n]["imerge"]) > 0:
-            remove_merged.append(n)
-            for k in parent.stat[n]["imerge"]:
-                merged_cells.append(k)
-        else:
-            merged_cells.append(n)
-    merged_cells = np.unique(np.array(merged_cells))
+    merged_cells, retired = expand_selection(parent, parent.imerge)
 
     for n in merged_cells:
         ypix = np.append(ypix, parent.stat[n]["ypix"])
@@ -256,7 +351,8 @@ def merge_activity_masks(parent):
 
     ### compute statistics of merges
     stat0 = {}
-    stat0["imerge"] = merged_cells
+    # every ROI this merge replaces, not just the ones its pixels came from
+    stat0["imerge"] = retired
     if "iplane" in parent.stat[merged_cells[0]]:
         stat0["iplane"] = parent.stat[merged_cells[0]]["iplane"]
     stat0["ypix"] = ypix
@@ -307,15 +403,14 @@ def merge_activity_masks(parent):
 
     spks = deconvolve(parent, dF[np.newaxis, :])
 
-    ### remove previously merged cell from FOV (do not replace)
-    # upstream followed this with a column of `np.delete(parent.X, k, 0)` calls
-    # whose results were thrown away. np.delete never deletes in place, so they
-    # changed nothing -- they only allocated and discarded a full copy of every
-    # trace array (gigabytes, per re-merged ROI), and the F_chan2 one raised
-    # AttributeError outright on a single-channel recording. The ROI is retired
-    # by `inmerge` further down, not by being cut out of the arrays.
-    for k in remove_merged:
-        masks.remove_roi(parent, k, i0)
+    ### everything this merge replaces is retired in one place, further down.
+    # upstream retired the originals there but tried to cut the intermediates
+    # out here, with a column of `np.delete(parent.X, k, 0)` calls whose results
+    # were thrown away. np.delete never deletes in place, so they changed
+    # nothing -- they only allocated and discarded a full copy of every trace
+    # array (gigabytes, per re-merged ROI), and the F_chan2 one raised
+    # AttributeError outright on a single-channel recording. An ROI is retired
+    # by `imerge`, `inmerge` and `cellstate`, not by being cut out of the arrays.
 
     # add cell to structs
     parent.stat = np.concatenate((parent.stat, np.array([stat0])), axis=0)
@@ -355,8 +450,9 @@ def merge_activity_masks(parent):
     # ROI: this appends, it does not rewrite, so there is nothing to recompute
     parent.append_binned(1)
 
-    # Remove the maskes for the previous cells that were merged.
-    for n in merged_cells:
+    # retire every ROI the merge replaced -- the originals it was built from and
+    # any already-merged ROI it was dropped onto
+    for n in retired:
         parent.stat[n]["inmerge"] = len(parent.stat) - 1
         parent.iscell[n] = False
         parent.cellstate[n] = curation.NOTCELL
@@ -397,11 +493,8 @@ def reextract_merges(parent):
 
     # ROIs a merge consumed are still in stat, sitting underneath the ROI that
     # replaced them. They must not count as neighbours here, or every pixel of a
-    # merged ROI looks overlapped and its surround looks walled in. Worked out
-    # from imerge rather than inmerge because loading a folder resets inmerge.
-    consumed = set()
-    for n in range(len(parent.stat)):
-        consumed.update(int(k) for k in parent.stat[n].get("imerge", []))
+    # merged ROI looks overlapped and its surround looks walled in.
+    consumed = consumed_rois(parent)
     active = np.array([n not in consumed for n in range(len(parent.stat))])
     cover = np.zeros((Ly, Lx), "int32")
     for n in np.flatnonzero(active):

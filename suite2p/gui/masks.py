@@ -296,11 +296,12 @@ def apply_cellstate(parent, cellstate):
     returns the number of ROIs whose state changed.
     """
     cellstate = np.asarray(cellstate, curation.DTYPE).copy()
-    # a merge shows one ROI, so its members follow whatever the merge was given
+    # a merge shows one ROI, and the ROIs it consumed stay retired however the
+    # merge itself is sorted -- see `set_state`
     for n in range(len(parent.stat)):
         if "imerge" in parent.stat[n]:
             for k in parent.stat[n]["imerge"]:
-                cellstate[k] = cellstate[n]
+                cellstate[k] = curation.NOTCELL
     nchanged = int((cellstate != parent.cellstate).sum())
     if nchanged == 0:
         return 0
@@ -328,9 +329,13 @@ def set_state(parent, state):
         assign_state(parent, n, state)
         parent.ichosen = n
         flip_roi(parent)
+        # an ROI a merge consumed is retired, and curating the merge does not
+        # bring it back: it is not drawn, so following the merge into `cells`
+        # would put an invisible duplicate of it in the panel count and mark it
+        # a cell in iscell.npy
         if "imerge" in parent.stat[n]:
             for k in parent.stat[n]["imerge"]:
-                assign_state(parent, k, state)
+                assign_state(parent, k, curation.NOTCELL)
 
     parent.update_plot()
 

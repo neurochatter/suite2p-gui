@@ -432,6 +432,11 @@ def load_to_GUI(parent, basename, procs):
                 parent.stat[n]["snr"] = snr[n]
         parent.stat[n]["inmerge"] = 0
     parent.stat = np.array(parent.stat)
+    # imported here because merge.py imports this module at the top
+    from . import merge
+    # before the masks are built, so the panels and their counts are drawn from
+    # a stat that agrees with itself about which ROIs a merge has replaced
+    merge.normalize_retirements(parent)
     make_masks_and_enable_buttons(parent)
     parent.ichosen = 0
     parent.imerge = [0]
