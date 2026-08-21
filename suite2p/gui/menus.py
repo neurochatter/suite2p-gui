@@ -244,8 +244,18 @@ def vis_window(parent):
 
 
 def reg_window(parent):
-    RW = reggui.BinaryPlayer(parent)
-    RW.show()
+    # one player at a time: each holds an mmap of the whole registered binary,
+    # and a second one parented here would keep the first alive -- and its
+    # mapping resident -- for as long as the GUI runs
+    old = getattr(parent, "RW", None)
+    if old is not None:
+        try:
+            old.close()
+            old.deleteLater()
+        except RuntimeError:
+            pass  # already destroyed on the C++ side
+    parent.RW = reggui.BinaryPlayer(parent)
+    parent.RW.show()
 
 
 def regPC_window(parent):

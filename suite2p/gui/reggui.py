@@ -301,7 +301,10 @@ class BinaryPlayer(QMainWindow):
             self.next_frame()
 
     def next_frame(self):
-        
+        # a queued timeout can still arrive after the binaries are released
+        if not getattr(self, "reg_file", None):
+            return
+
         # loop after video finishes
         self.cframe += 1
         if self.cframe > self.nframes - 1:
@@ -428,6 +431,7 @@ class BinaryPlayer(QMainWindow):
             ]
             self.LY = 0
             self.LX = 0
+            self.close_binaries()
             self.reg_loc = []
             self.reg_file = []
             self.Ly = []
@@ -463,12 +467,8 @@ class BinaryPlayer(QMainWindow):
             print("ERROR: %s" % e)
             print("(could be incorrect folder or missing binaries)")
             good = False
-            try:
-                for n in range(len(self.reg_loc)):
-                    self.reg_file[n].close()
-                print("closed binaries")
-            except:
-                print("tried to close binaries")
+            self.close_binaries()
+            print("closed binaries")
         if good:
             self.filename = save_folder
             self.settings = settings1
@@ -542,7 +542,28 @@ class BinaryPlayer(QMainWindow):
         #    print("ERROR: db.npy incorrect / missing db['reg_file'] and others")
         #    print(e)
             
+    BINARY_ATTRS = ("reg_file", "raw_file", "reg_file_red", "raw_file_red")
+
+    def close_binaries(self):
+        """ release every open binary this window holds
+
+        each entry is a whole-file mmap of data.bin, which on a long recording
+        is hundreds of GB of page cache. Dropping the python reference is not
+        enough -- the mapping survives until something closes it, so a window
+        that reopens a dataset, or that is closed and replaced, goes on starving
+        the cache for the dataset actually on screen.
+        """
+        for attr in self.BINARY_ATTRS:
+            for f in getattr(self, attr, None) or []:
+                try:
+                    f.close()
+                except Exception as e:
+                    print("could not close binary: %s" % e)
+            setattr(self, attr, [])
+
     def open_binaries(self):
+        # whatever this window had open is about to be replaced
+        self.close_binaries()
         print(self.reg_loc)
         self.reg_file = [BinaryFile(Ly, Lx, fname, write=False) 
                             for Ly, Lx, fname in zip(self.Ly, self.Lx, self.reg_loc)]
@@ -632,6 +653,15 @@ class BinaryPlayer(QMainWindow):
         self.cframe = -1
         self.loaded = True
         self.next_frame()
+
+    def closeEvent(self, event):
+        # a closed window is invisible but its mmaps are not: without this the
+        # page cache stays pinned for the lifetime of the whole GUI process.
+        # the playback timer outlives the window and reads through reg_file, so
+        # it has to be stopped before the binaries go
+        self.updateTimer.stop()
+        self.close_binaries()
+        super(BinaryPlayer, self).closeEvent(event)
 
     def keyPressEvent(self, event):
         bid = -1
