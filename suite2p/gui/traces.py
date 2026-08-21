@@ -58,9 +58,12 @@ def plot_trace(parent):
             fmax = np.maximum(f.max(), fneu.max())
             fmin = np.minimum(f.min(), fneu.min())
         #sp from 0 to fmax
-        sp /= sp.max()
+        # on a copy: `sp` is a view into parent.Spks, so scaling it in place
+        # overwrote the ROI's deconvolved trace with display units -- and every
+        # save wrote that back out, permanently, for every ROI ever clicked
+        sp = sp / sp.max()
         #agus
-        sp *= fmax - fmin
+        sp = sp * (fmax - fmin)
         #sp += fmin*0.95
         if parent.motionOn:
             # offsets share the neuropil's band so they stay legible beside the

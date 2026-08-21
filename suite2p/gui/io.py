@@ -264,6 +264,18 @@ def load_files(name):
             print("ERROR: there are no fluorescence traces in this folder "
                   "(F.npy/Fneu.npy)")
             goodfolder = False
+        else:
+            # extraction writes float32; a folder only ever comes back float64
+            # because an older merge appended a float64 row and promoted the
+            # whole array. That doubles the file, the resident set, and the cost
+            # of every later merge, for precision the pipeline never had -- so
+            # put it back, and the next save writes the folder clean.
+            for trace_file, arr in (("F.npy", Fcell), ("Fneu.npy", Fneu)):
+                if arr.dtype == np.float64:
+                    print("%s is float64 (an old merge promoted it); "
+                          "loading as float32" % trace_file)
+            Fcell = Fcell.astype(np.float32, copy=False)
+            Fneu = Fneu.astype(np.float32, copy=False)
         try:
             Spks = np.load(basename + "/spks.npy")
         except (ValueError, OSError, RuntimeError, TypeError, NameError):
@@ -534,21 +546,79 @@ def save_mat(parent):
                 redcell, cellstate=parent.cellstate)
 
 
-def save_merge(parent):
+def save_traces(path, arr, appended=False):
+    """ write a 2D trace array, appending in place when only rows were added
+
+    A merge appends one ROI and leaves every existing trace untouched, but
+    `np.save` rewrites the whole file -- on a full session that is gigabytes
+    pushed at a spinning RAID for the sake of one new row, and it is the
+    dominant cost of Alt+Enter once the write-back queue stops keeping up.
+
+    An .npy file is a padded header followed by the raw C-order buffer, so the
+    extra rows can go straight onto the end and the shape in the header be
+    rewritten in place. Anything that does not match exactly -- a different
+    dtype on disk, Fortran order, a file that is not the length its header
+    claims, a shape line that no longer fits the padding -- falls back to the
+    full rewrite, so a mismatch costs time and never correctness.
+    """
+    if not (appended and _append_traces(path, arr)):
+        np.save(path, arr)
+
+
+def _append_traces(path, arr):
+    if arr.ndim != 2 or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "r+b") as f:
+            version = np.lib.format.read_magic(f)
+            read_header = getattr(np.lib.format,
+                                  "read_array_header_%d_%d" % version, None)
+            if read_header is None:  # a .npy version this numpy cannot parse
+                return False
+            shape, fortran, dtype = read_header(f)
+            data_start = f.tell()
+            if (fortran or dtype != arr.dtype or len(shape) != 2 or
+                    shape[1] != arr.shape[1] or not 0 < shape[0] <= arr.shape[0]):
+                return False
+            f.seek(0, os.SEEK_END)
+            if f.tell() != data_start + shape[0] * shape[1] * dtype.itemsize:
+                # somebody else has written to the file; do not append blind
+                return False
+            if shape[0] == arr.shape[0]:
+                return True  # already on disk, nothing was appended
+            header = "{'descr': %s, 'fortran_order': False, 'shape': %s, }" % (
+                repr(np.lib.format.dtype_to_descr(dtype)), repr(arr.shape))
+            # the preamble is magic + version + the header-length field, 2 bytes
+            # of it in v1 and 4 in v2; the rest of data_start is the header text
+            preamble = 8 + (2 if version[0] == 1 else 4)
+            room = data_start - preamble - 1  # less the trailing newline
+            if len(header) > room:
+                return False
+            f.write(np.ascontiguousarray(arr[shape[0]:]).tobytes())
+            f.seek(preamble)
+            f.write((header.ljust(room) + "\n").encode("latin1"))
+    except (OSError, ValueError, AttributeError):
+        return False
+    return True
+
+
+def save_merge(parent, appended=False):
     print("saving to NPY")
     np.save(os.path.join(parent.basename, "settings.npy"), parent.ops)
     np.save(os.path.join(parent.basename, "stat.npy"), parent.stat)
-    np.save(os.path.join(parent.basename, "F.npy"), parent.Fcell)
-    np.save(os.path.join(parent.basename, "Fneu.npy"), parent.Fneu)
+    save_traces(os.path.join(parent.basename, "F.npy"), parent.Fcell, appended)
+    save_traces(os.path.join(parent.basename, "Fneu.npy"), parent.Fneu, appended)
     if parent.hasred:
-        np.save(os.path.join(parent.basename, "F_chan2.npy"), parent.F_chan2)
-        np.save(os.path.join(parent.basename, "Fneu_chan2.npy"), parent.Fneu_chan2)
+        save_traces(os.path.join(parent.basename, "F_chan2.npy"), parent.F_chan2,
+                    appended)
+        save_traces(os.path.join(parent.basename, "Fneu_chan2.npy"),
+                    parent.Fneu_chan2, appended)
         np.save(
             os.path.join(parent.basename, "redcell.npy"),
             np.concatenate((np.expand_dims(
                 parent.redcell, axis=1), np.expand_dims(parent.probredcell, axis=1)),
                            axis=1))
-    np.save(os.path.join(parent.basename, "spks.npy"), parent.Spks)
+    save_traces(os.path.join(parent.basename, "spks.npy"), parent.Spks, appended)
     iscell = np.concatenate(
         (parent.iscell[:, np.newaxis], parent.probcell[:, np.newaxis]), axis=1)
     np.save(os.path.join(parent.basename, "iscell.npy"), iscell)

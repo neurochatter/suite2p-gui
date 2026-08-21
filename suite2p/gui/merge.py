@@ -77,6 +77,33 @@ def deconvolve(parent, dF, device=None):
                  fs=parent.ops["fs"])
 
 
+def append_trace(parent, name, row):
+    """ put one more ROI on the end of parent.<name>, without recopying it all
+
+    `np.concatenate` cannot extend an array in place, so appending one trace to
+    F, Fneu and spks meant allocating and filling a fresh copy of each -- on a
+    full session several GB per merge, which is slow in its own right and, on a
+    box already deep into swap, the thing that makes Alt+Enter unpredictable.
+
+    Instead keep a buffer with room to spare and hand out a view of the used
+    rows. The view is an ordinary C-contiguous ndarray, so everything that reads
+    or writes parent.Fcell -- including np.save -- is unaffected; only every
+    twentieth-odd merge pays for a copy, when the buffer is grown again.
+    """
+    arr = getattr(parent, name)
+    bufs = parent.__dict__.setdefault("_trace_bufs", {})
+    buf = bufs.get(name)
+    n = arr.shape[0]
+    if buf is None or arr.base is not buf or buf.shape[0] < n + 1:
+        # reallocating from `arr` and not from `buf` is what makes this safe if
+        # something else replaced the array behind our back (a reload, say)
+        buf = np.empty((n + max(16, n // 20), arr.shape[1]), arr.dtype)
+        buf[:n] = arr
+        bufs[name] = buf
+    buf[n] = row
+    setattr(parent, name, buf[:n + 1])
+
+
 def pending_merges(parent):
     """ merged ROIs whose traces are still the provisional weighted combination """
     if not hasattr(parent, "stat"):
@@ -166,7 +193,7 @@ def do_merge(parent):
         merge_activity_masks(parent)
         parent.merged.append(parent.imerge)
         parent.update_plot()
-        io.save_merge(parent)
+        io.save_merge(parent, appended=True)
         update_merge_menu(parent)
         print(parent.merged)
         print("merged ROIs")
@@ -260,12 +287,18 @@ def merge_activity_masks(parent):
     # mask and the trace end up describing two different ROIs. This is exact
     # wherever the parents did not overlap each other; `reextract_merges` reads
     # the binary to settle the rest.
+    # the weights are float64, so the sums come back float64; cast them back to
+    # the traces' own dtype before they are appended. Concatenating a float64
+    # row onto a float32 F promotes the entire (ncells, nframes) array, which
+    # silently doubles F.npy, the resident set, and the cost of every later
+    # merge -- for precision that a float32 pipeline never had.
     w = extraction_weights(parent, merged_cells)[:, np.newaxis]
-    F = (F * w).sum(axis=0)
-    Fneu = (Fneu * w).sum(axis=0)
+    F = (F * w).sum(axis=0).astype(parent.Fcell.dtype, copy=False)
+    Fneu = (Fneu * w).sum(axis=0).astype(parent.Fneu.dtype, copy=False)
     if parent.hasred:
-        F_chan2 = (F_chan2 * w).sum(axis=0)
-        Fneu_chan2 = (Fneu_chan2 * w).sum(axis=0)
+        F_chan2 = (F_chan2 * w).sum(axis=0).astype(parent.F_chan2.dtype, copy=False)
+        Fneu_chan2 = (Fneu_chan2 * w).sum(axis=0).astype(parent.Fneu_chan2.dtype,
+                                                         copy=False)
     dF = F - parent.ops["extraction"]["neuropil_coefficient"] * Fneu
     # activity stats
     stat0["skew"] = stats.skew(dF)
@@ -275,19 +308,14 @@ def merge_activity_masks(parent):
     spks = deconvolve(parent, dF[np.newaxis, :])
 
     ### remove previously merged cell from FOV (do not replace)
+    # upstream followed this with a column of `np.delete(parent.X, k, 0)` calls
+    # whose results were thrown away. np.delete never deletes in place, so they
+    # changed nothing -- they only allocated and discarded a full copy of every
+    # trace array (gigabytes, per re-merged ROI), and the F_chan2 one raised
+    # AttributeError outright on a single-channel recording. The ROI is retired
+    # by `inmerge` further down, not by being cut out of the arrays.
     for k in remove_merged:
         masks.remove_roi(parent, k, i0)
-        np.delete(parent.stat, k, 0)
-        np.delete(parent.Fcell, k, 0)
-        np.delete(parent.Fneu, k, 0)
-        np.delete(parent.F_chan2, k, 0)
-        np.delete(parent.Fneu_chan2, k, 0)
-        np.delete(parent.Spks, k, 0)
-        np.delete(parent.iscell, k, 0)
-        np.delete(parent.probcell, k, 0)
-        np.delete(parent.probredcell, k, 0)
-        np.delete(parent.redcell, k, 0)
-        np.delete(parent.notmerged, k, 0)
 
     # add cell to structs
     parent.stat = np.concatenate((parent.stat, np.array([stat0])), axis=0)
@@ -296,14 +324,12 @@ def merge_activity_masks(parent):
                             do_soma_crop=parent.ops["detection"]["soma_crop"],
                             max_overlap=None)
     parent.stat[-1]["lam"] = parent.stat[-1]["lam"] * merged_cells.size
-    parent.Fcell = np.concatenate((parent.Fcell, F[np.newaxis, :]), axis=0)
-    parent.Fneu = np.concatenate((parent.Fneu, Fneu[np.newaxis, :]), axis=0)
+    append_trace(parent, "Fcell", F)
+    append_trace(parent, "Fneu", Fneu)
     if parent.hasred:
-        parent.F_chan2 = np.concatenate((parent.F_chan2, F_chan2[np.newaxis, :]),
-                                        axis=0)
-        parent.Fneu_chan2 = np.concatenate(
-            (parent.Fneu_chan2, Fneu_chan2[np.newaxis, :]), axis=0)
-    parent.Spks = np.concatenate((parent.Spks, spks), axis=0)
+        append_trace(parent, "F_chan2", F_chan2)
+        append_trace(parent, "Fneu_chan2", Fneu_chan2)
+    append_trace(parent, "Spks", spks[0])
     iscell = np.array([parent.iscell[parent.ichosen]], dtype=bool)
     parent.iscell = np.concatenate((parent.iscell, iscell), axis=0)
     # the merged ROI inherits the curation state of the one that was selected,
@@ -325,8 +351,9 @@ def merge_activity_masks(parent):
 
     # * add colors *
     masks.make_colors(parent)
-    # recompute binned F
-    parent.mode_change(parent.activityMode)
+    # bin the one new trace onto the end of Fbin, rather than re-binning every
+    # ROI: this appends, it does not rewrite, so there is nothing to recompute
+    parent.append_binned(1)
 
     # Remove the maskes for the previous cells that were merged.
     for n in merged_cells:
@@ -513,7 +540,7 @@ class MergeWindow(QDialog):
         merge_activity_masks(parent)
         parent.merged.append(parent.imerge)
         parent.update_plot()
-        io.save_merge(parent)
+        io.save_merge(parent, appended=True)
         update_merge_menu(parent)
 
         self.cc_row = np.matmul(parent.Fbin[parent.iscell],

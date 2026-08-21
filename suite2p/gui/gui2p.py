@@ -443,6 +443,55 @@ class MainWindow(QMainWindow):
         self.win.show()
         self.show()
 
+    def activity(self, rows=slice(None)):
+        """ the traces the current activity mode correlates on, for `rows` """
+        i = self.activityMode
+        if i == 0:
+            return self.Fcell[rows]
+        elif i == 1:
+            return self.Fneu[rows]
+        elif i == 2:
+            return self.Fcell[rows] - 0.7 * self.Fneu[rows]
+        else:
+            return self.Spks[rows]
+
+    def bin_activity(self, f):
+        """ bin an (nrois, nframes) activity block down to the correlation traces
+
+        returns the binned, per-ROI-demeaned traces and their RMS -- the two
+        arrays every correlation in the GUI is computed from.
+        """
+        nb = int(np.floor(float(f.shape[1]) / float(self.bin)))
+        fbin = f[:, :nb * self.bin].reshape((f.shape[0], nb, self.bin)).mean(axis=2)
+        fbin -= fbin.mean(axis=1)[:, np.newaxis]
+        return fbin, (fbin**2).mean(axis=1)**0.5
+
+    def append_binned(self, n):
+        """ extend Fbin/Fstd with the last n ROIs instead of re-binning every one
+
+        `mode_change` re-bins the whole (ncells, nframes) activity array, which
+        on a full session means allocating and sweeping gigabytes to account for
+        one appended row -- seconds of work per merge, and the single largest
+        cost of Alt+Enter. A merge only ever appends, so bin the new rows alone.
+
+        Falls back to the full re-bin if the bin width has been changed since
+        Fbin was built, since the existing rows would then be at the wrong
+        resolution to append to.
+        """
+        if not self.loaded:
+            return
+        nb = int(np.floor(float(self.Fcell.shape[1]) / float(self.bin)))
+        if (not hasattr(self, "Fbin") or self.Fbin.shape[1] != nb or
+                self.Fbin.shape[0] != len(self.stat) - n):
+            self.mode_change(self.activityMode)
+            return
+        fbin, fstd = self.bin_activity(np.atleast_2d(self.activity(slice(-n, None))))
+        self.Fbin = np.concatenate((self.Fbin, fbin.astype(self.Fbin.dtype)), axis=0)
+        self.Fstd = np.concatenate((self.Fstd, fstd.astype(self.Fstd.dtype)), axis=0)
+        if self.ops_plot["color"] == 8:
+            masks.beh_masks(self)
+            masks.plot_colorbar(self)
+
     def mode_change(self, i):
         """
 
@@ -462,21 +511,7 @@ class MainWindow(QMainWindow):
         if self.loaded:
             # activity used for correlations
             self.bin = max(1, int(self.binedit.text()))
-            nb = int(np.floor(float(self.Fcell.shape[1]) / float(self.bin)))
-            if i == 0:
-                f = self.Fcell
-            elif i == 1:
-                f = self.Fneu
-            elif i == 2:
-                f = self.Fcell - 0.7 * self.Fneu
-            else:
-                f = self.Spks
-            ncells = len(self.stat)
-            self.Fbin = f[:, :nb * self.bin].reshape(
-                (ncells, nb, self.bin)).mean(axis=2)
-
-            self.Fbin -= self.Fbin.mean(axis=1)[:, np.newaxis]
-            self.Fstd = (self.Fbin**2).mean(axis=1)**0.5
+            self.Fbin, self.Fstd = self.bin_activity(self.activity())
             self.trange = np.arange(0, self.Fcell.shape[1])
             # if in behavior-view, recompute
             if self.ops_plot["color"] == 8:
