@@ -14,7 +14,7 @@ from rastermap.rastermap import Rastermap
 from scipy.ndimage import gaussian_filter1d
 from scipy.stats import zscore
 
-from . import masks
+from . import masks, traces
 
 
 # custom vertical label
@@ -306,6 +306,10 @@ class VisWindow(QMainWindow):
         elif i == 2:
             sp = self.parent.Fcell[
                 self.cells, :] - 0.7 * self.parent.Fneu[self.cells, :]
+        elif i == 4:
+            sp = traces.smooth_dF_all(self.parent.Fcell[self.cells, :],
+                                      self.parent.Fneu[self.cells, :],
+                                      self.parent.smoothSigma)
         else:
             sp = self.parent.Spks[self.cells, :]
         sp = np.squeeze(sp)

@@ -452,6 +452,9 @@ class MainWindow(QMainWindow):
             return self.Fneu[rows]
         elif i == 2:
             return self.Fcell[rows] - 0.7 * self.Fneu[rows]
+        elif i == 4:
+            return traces.smooth_dF_all(self.Fcell[rows], self.Fneu[rows],
+                                        self.smoothSigma)
         else:
             return self.Spks[rows]
 
@@ -503,6 +506,7 @@ class MainWindow(QMainWindow):
             1 : Fneu
             2 : F - 0.7 * Fneu (default)
             3 : spks
+            4 : gaussian-smoothed F - Fneu, at the sigma beside the [P] box
 
             uses binning set by self.bin
 

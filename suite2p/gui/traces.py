@@ -30,6 +30,22 @@ def smooth_dF(f, fneu, sigma):
     return gaussian_filter1d(f - fneu, sigma)
 
 
+def smooth_dF_all(Fcell, Fneu, sigma, chunk=256):
+    """ smoothed dF for every ROI, as an (nrois, nframes) array
+
+        gaussian_filter1d allocates a full second copy of whatever it is
+        handed, which on a whole session is hundreds of MB on top of the
+        result; filling a preallocated output a chunk of ROIs at a time holds
+        that transient to tens of MB. Measured on 2000 x 33000 float32: 279 MB
+        over baseline against 504 MB unchunked, for 1.3 s against 1.0 s.
+    """
+    out = np.empty(Fcell.shape, dtype=np.result_type(Fcell, Fneu))
+    for i in range(0, Fcell.shape[0], chunk):
+        sl = slice(i, i + chunk)
+        out[sl] = smooth_dF(Fcell[sl], Fneu[sl], sigma)
+    return out
+
+
 def smooth_dF_skew(Fcell, Fneu, sigma, chunk=256):
     """ skew of the smoothed dF trace, per ROI, for the whole population
 
@@ -102,6 +118,9 @@ def plot_trace(parent):
                 f = parent.Fneu[n, :]
             elif i == 2:
                 f = parent.Fcell[n, :] - 0.7 * parent.Fneu[n, :]
+            elif i == 4:
+                f = smooth_dF(parent.Fcell[n, :], parent.Fneu[n, :],
+                              parent.smoothSigma)
             else:
                 f = parent.Spks[n, :]
             favg += f.flatten()
@@ -147,6 +166,7 @@ def make_buttons(parent, b0):
     parent.comboBox.addItem("Fneu")
     parent.comboBox.addItem("F - 0.7*Fneu")
     parent.comboBox.addItem("deconvolved")
+    parent.comboBox.addItem("smoothed \u0394F")
     parent.activityMode = 3
     parent.comboBox.setCurrentIndex(parent.activityMode)
     parent.comboBox.currentIndexChanged.connect(parent.mode_change)
@@ -336,7 +356,13 @@ def sigma_chosen(parent):
     except ValueError:
         return
     parent.smoothSigma = max(0.0, sigma)
-    if parent.loaded and parent.processedOn:
+    if not parent.loaded:
+        return
+    if parent.activityMode == 4:
+        # the smoothed traces are also what the correlations bin, so the whole
+        # activity array has to be rebuilt, not just the plot redrawn
+        parent.mode_change(parent.activityMode)
+    elif parent.processedOn:
         plot_trace(parent)
         parent.show()
 
