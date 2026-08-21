@@ -787,10 +787,31 @@ class BinaryPlayer(QMainWindow):
         except Exception as e:
             print("ERROR: %s" % e)
 
+    def cell_ext(self, n):
+        """ boundary pixels for ROI n, computed here if nothing else has
+
+        `make_masks` fills these in only for ROIs that are cells, and an ROI
+        that a merge created carries none at all until the folder is next
+        loaded. Choosing one -- which is exactly what happens when this window
+        is opened on a freshly merged ROI -- used to raise KeyError instead of
+        drawing it.
+        """
+        stat = self.stat[n]
+        if "yext" not in stat or "xext" not in stat:
+            ypix = stat["ypix"].flatten()[~stat["overlap"]]
+            xpix = stat["xpix"].flatten()[~stat["overlap"]]
+            yext, xext = utils.boundary(ypix, xpix)
+            goodi = ((yext >= 0) & (xext >= 0) & (yext < self.LY) &
+                     (xext < self.LX))
+            # the half-pixel nudge and the clip are make_masks' convention, so
+            # an ROI filled in here lands where every other boundary does
+            stat["yext"] = yext[goodi] + 0.5
+            stat["xext"] = xext[goodi] + 0.5
+        return stat["yext"], stat["xext"]
+
     def cell_mask(self):
         #self.cmask = np.zeros((self.Ly,self.Lx,3),np.float32)
-        self.yext = self.stat[self.ichosen]["yext"]
-        self.xext = self.stat[self.ichosen]["xext"]
+        self.yext, self.xext = self.cell_ext(self.ichosen)
         #self.cmask[self.yext,self.xext,2] = (self.srange[1]-self.srange[0])/2 * np.ones((self.yext.size,),np.float32)
 
     def release_keyboard(self, widget):
