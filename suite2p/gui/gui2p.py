@@ -436,12 +436,27 @@ class MainWindow(QMainWindow):
         M = masks.draw_masks(self)
         masks.plot_masks(self, M)
         traces.plot_trace(self)
+        self.refresh_binary_trace()
         if self.zoomtocell:
             self.zoom_to_cell()
         for p in self.panels:
             p.show()
         self.win.show()
         self.show()
+
+    def refresh_binary_trace(self):
+        """ redraw the trace panel of an open registered-binary window
+
+        it reads the activity mode from here, so a mode change -- or a new
+        smoothing sigma while in that mode -- has to reach it. One ROI's
+        trace, so a couple of ms.
+        """
+        RW = getattr(self, "RW", None)
+        try:
+            if RW is not None and RW.isVisible() and RW.Floaded and RW.loaded:
+                RW.plot_trace()
+        except RuntimeError:
+            pass  # window already destroyed on the C++ side
 
     def activity(self, rows=slice(None)):
         """ the traces the current activity mode correlates on, for `rows` """

@@ -229,6 +229,9 @@ class BinaryPlayer(QMainWindow):
         self.cframe = 0
         self.loaded = False
         self.Floaded = False
+        # no neuropil until a dataset is loaded; without it the trace panel can
+        # only ever show raw F
+        self.Fneu = None
         self.raw_on = False
         self.red_on = False
         self.z_on = False
@@ -240,6 +243,7 @@ class BinaryPlayer(QMainWindow):
         if hasattr(parent, "ops"):
             if parent.ops["save_path"][-8:] != "combined":
                 self.Fcell = parent.Fcell
+                self.Fneu = parent.Fneu
                 self.stat = parent.stat
                 self.iscell = parent.iscell
                 self.settings = parent.ops
@@ -391,9 +395,33 @@ class BinaryPlayer(QMainWindow):
         self.maskmain.setImage(self.allmasks, levels=[0, 255])
         self.maskside.setImage(self.allmasks, levels=[0, 255])
 
+    def dF_mode(self):
+        """ whether the main window's Activity mode asks for smoothed dF here
+
+        of its five modes only F and smoothed dF mean anything laid over a
+        binary movie, so every other one falls through to raw F.
+        """
+        return (getattr(self.parent(), "activityMode", 0) == 4 and
+                self.Fneu is not None)
+
+    def trace(self, n):
+        """ the trace for ROI n, following the main window's Activity mode
+
+        the mode is read from the parent but the data is not: the load buttons
+        here can put a completely different session's F.npy in self.Fcell while
+        the main window still holds the old one.
+        """
+        if self.dF_mode():
+            return traces.smooth_dF(self.Fcell[n, :], self.Fneu[n, :],
+                                    self.parent().smoothSigma)
+        return self.Fcell[n, :]
+
     def plot_trace(self):
         self.p2.clear()
-        self.ft = self.Fcell[self.ichosen, :]
+        self.ft = self.trace(self.ichosen)
+        # the two modes are in different units, and the panel is autoscaled, so
+        # say which one is on screen
+        self.p2.setLabel("left", "smoothed dF" if self.dF_mode() else "F")
         self.p2.plot(self.ft, pen=self.colors[self.ichosen])
         self.p2.addItem(self.scatter2)
         self.scatter2.setData([self.cframe], [self.ft[self.cframe]], size=10,
@@ -520,6 +548,9 @@ class BinaryPlayer(QMainWindow):
             if not fromgui:
                 if os.path.isfile(os.path.join(self.basename, "F.npy")):
                     self.Fcell = np.load(os.path.join(self.basename, "F.npy"))
+                    fneu_file = os.path.join(self.basename, "Fneu.npy")
+                    self.Fneu = np.load(fneu_file) if os.path.isfile(
+                        fneu_file) else None
                     self.stat = np.load(
                         os.path.abspath(
                             os.path.join(os.path.dirname(filename), "stat.npy")),
@@ -702,7 +733,6 @@ class BinaryPlayer(QMainWindow):
             self.cellscatter_side.setData(self.xext, self.yext, pen=pg.mkPen(list(rgb)),
                                           brush=pg.mkBrush(list(rgb)), size=3)
 
-            self.ft = self.Fcell[self.ichosen, :]
             self.plot_trace()
             self.p2.setXLink("plot_shift")
             self.jump_to_frame()
@@ -777,7 +807,7 @@ class BinaryPlayer(QMainWindow):
             self.zbox.setEnabled(True)
             self.zbox.setChecked(True)
             self.zmax = np.zeros(self.nframes, "int")
-            if "zcorr" in self.self.ops:
+            if "zcorr" in self.ops:
                 if self.zstack.shape[0] == self.ops["zcorr"].shape[0]:
                     zcorr = self.ops["zcorr"]
                     self.zmax = np.argmax(gaussian_filter1d(zcorr.T.copy(), 2, axis=1),
