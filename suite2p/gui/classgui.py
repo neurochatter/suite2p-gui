@@ -377,6 +377,4 @@ class ListChooser(QDialog):
 
 
 def class_masks(parent):
-    c = 6
-    istat = parent.probcell
-    masks.set_color_stat(parent, c, istat, istat.min(), istat.max())
+    masks.set_class_color(parent)
