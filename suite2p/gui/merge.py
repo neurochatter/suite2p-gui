@@ -443,6 +443,15 @@ def merge_activity_masks(parent):
              (xcirc < parent.ops["Lx"]))
     parent.stat[-1]["ycirc"] = ycirc[goodi]
     parent.stat[-1]["xcirc"] = xcirc[goodi]
+    # boundary pixels, built the way io.load builds them for every other ROI.
+    # The FOV draws the circle above, so nothing here noticed they were missing,
+    # but reggui reads them straight out of stat and only computes them itself
+    # for ROIs that are cells -- leaving a merge of two uncurated ROIs with no
+    # boundary at all until the folder was next loaded.
+    yext, xext = utils.boundary(parent.stat[-1]["ypix"].flatten(),
+                                parent.stat[-1]["xpix"].flatten())
+    parent.stat[-1]["yext"] = yext
+    parent.stat[-1]["xext"] = xext
 
     # * add colors *
     masks.make_colors(parent)
