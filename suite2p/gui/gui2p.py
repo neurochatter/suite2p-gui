@@ -210,6 +210,13 @@ class MainWindow(QMainWindow):
             self.ROIstats[k].resize(self.ROIstats[k].minimumSizeHint())
             self.l0.addWidget(self.ROIstats[k], b0, 0, 1, 2)
             b0 += 1
+        # not a stat key -- comes from parent.probcell -- so it gets its own row
+        self.ROIprob = QLabel("cell prob")
+        self.ROIprob.setFont(lilfont)
+        self.ROIprob.setStyleSheet("color: white;")
+        self.ROIprob.resize(self.ROIprob.minimumSizeHint())
+        self.l0.addWidget(self.ROIprob, b0, 0, 1, 2)
+        b0 += 1
         self.l0.addWidget(QLabel(""), b0, 0, 1, 2)
         self.l0.setRowStretch(b0, 1)
         b0 += 2
@@ -754,6 +761,11 @@ class MainWindow(QMainWindow):
                 self.ROIstats[k].setText(key + ": [%d, %d]" % (ival[0], ival[1]))
             else:
                 self.ROIstats[k].setText(key + ": %2.2f" % (ival))
+        prob = np.asarray(getattr(self, "probcell", []), np.float64).flatten()
+        if n < prob.size:
+            self.ROIprob.setText("cell prob: %2.2f" % prob[n])
+        else:
+            self.ROIprob.setText("cell prob: --")
 
     def zoom_to_cell(self):
         irange = 0.1 * np.array([self.Ly, self.Lx]).max()

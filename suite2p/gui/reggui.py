@@ -20,6 +20,9 @@ from .. import registration
 from ..io.save import compute_dydx
 from ..io import BinaryFile
 
+# arrow-key / slider step, in frames
+FRAME_DELTA_DEFAULT = 40
+
 
 class JumpToClickStyle(QProxyStyle):
     """Make a left-click anywhere on a slider groove jump straight to that spot.
@@ -185,7 +188,7 @@ class BinaryPlayer(QMainWindow):
         self.frameSlider.setFocusPolicy(QtCore.Qt.NoFocus)
         # click the groove to jump there, then keep dragging from that point
         self.frameSlider.setStyle(JumpToClickStyle.shared())
-        self.frameDelta = 10
+        self.frameDelta = FRAME_DELTA_DEFAULT
         self.l0.addWidget(QLabel(""), 12, 0, 1, 1)
         self.l0.setRowStretch(12, 1)
         self.l0.addWidget(self.frameLabel, 13, 0, 1, 2)
@@ -198,8 +201,7 @@ class BinaryPlayer(QMainWindow):
         ll = QLabel("(when paused, left/right arrow keys can move slider)")
         ll.setStyleSheet("color: white;")
         self.l0.addWidget(ll, 16, 0, 1, 3)
-        # how far those arrow keys jump; defaulted from the movie length in
-        # setup_views, overridable here
+        # how far those arrow keys jump; a fixed default, overridable here
         self.frameDeltaLabel = QLabel("frame step:")
         self.frameDeltaLabel.setStyleSheet("color: white;")
         self.frameDeltaBox = QSpinBox()
@@ -636,7 +638,8 @@ class BinaryPlayer(QMainWindow):
 
         self.nframes = self.ops["nframes"]
         self.time_step = max(1, int(np.round(1. / self.ops["fs"] * 1000 / 5)))  # 5x real-time
-        self.frameDelta = int(np.maximum(5, self.nframes / 200))
+        # for a step scaled to the movie instead: int(np.maximum(5, self.nframes / 200))
+        self.frameDelta = int(min(self.frameDelta, max(1, self.nframes)))
         self.frameSlider.setSingleStep(self.frameDelta)
         self.frameSlider.setPageStep(self.frameDelta * 10)
         self.frameDeltaBox.blockSignals(True)

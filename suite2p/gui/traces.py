@@ -235,23 +235,22 @@ def make_buttons(parent, b0):
     parent.checkBoxt = QCheckBox("raw fluor [V]")
     parent.checkBoxt.setStyleSheet("color: cyan;")
     parent.checkBoxt.toggled.connect(lambda: traces_on(parent))
-    parent.tracesOn = True
-    parent.checkBoxt.toggle()
+    parent.tracesOn = False
     parent.l0.addWidget(parent.checkBoxt, b0, 7, 1, 2)
     # registration offset CHECKBOX
     parent.l0.setVerticalSpacing(4)
     parent.checkBoxm = QCheckBox("motion corr. [Z]")
     parent.checkBoxm.setStyleSheet("color: yellow;")
     parent.checkBoxm.toggled.connect(lambda: motion_on(parent))
-    parent.motionOn = True
-    parent.checkBoxm.toggle()
+    parent.motionOn = False
     parent.l0.addWidget(parent.checkBoxm, b0, 9, 1, 2)
     # smoothed F - Fneu CHECKBOX, with its kernel width beside it
     parent.l0.setVerticalSpacing(4)
     parent.checkBoxp = QCheckBox("smoothed \u0394F [P]")
     parent.checkBoxp.setStyleSheet("color: magenta;")
     parent.checkBoxp.toggled.connect(lambda: processed_on(parent))
-    parent.processedOn = False
+    parent.processedOn = True
+    parent.checkBoxp.toggle()
     parent.l0.addWidget(parent.checkBoxp, b0, 11, 1, 2)
     parent.smoothSigma = 5.0
     parent.l0.addWidget(QLabel("<font color='magenta'>\u03c3</font>"), b0, 13, 1, 1,
