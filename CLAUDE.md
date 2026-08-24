@@ -162,6 +162,34 @@ If `import suite2p` ever yields `__file__ = None`, a stale `site-packages/suite2
 directory (left by an uninstall that skipped numba `.nbc` caches) is shadowing the
 editable finder as a namespace package. Delete that directory and reinstall.
 
+## ROI classifier
+
+`dev/roiclf.py` scores ROIs with a cross-mouse model trained on hand-curated
+sessions, and writes the probabilities into `iscell.npy` column 1 (the GUI's
+bulk-sort panel thresholds that column). It beats the stock three-feature
+classifier substantially: leave-one-mouse-out AP 0.886 vs 0.62, and the review
+needed to recover 95% of true cells drops from ~670 ROIs to ~311.
+
+```bash
+python dev/roiclf.py apply <plane0>            # score and write (--dry-run first)
+python dev/roiclf.py score <curated plane0>    # check it against cellstate.npy
+python dev/roiclf.py add   <curated plane0>    # fold a new session in and refit
+python dev/roiclf.py info                      # what the model was built from
+```
+
+`dev/roiclf_model.npz` holds the training feature table and labels rather than a
+pickled estimator — the model refits on load in about a second, which keeps it
+immune to scikit-learn version drift. Feature extraction takes 8–12 min per
+session and caches to `roiclf_features.npz` beside the data.
+
+`apply` keeps the pre-model probabilities at `iscell.stock.npy` (once, so the
+original is never overwritten), refuses to score a session the model trained on,
+and refuses to run on a curated session unless told what to do with
+`cellstate.npy`.
+
+Trained on `757460_ms2/collated_aligned_newclf` and `757460_ms3/collated_aligned`.
+Research pipeline and evaluation live in `scratch/clf/` (git-ignored).
+
 ## Scratch
 
 `scratch/` at the repo root is git-ignored. Put test data, exploratory notebooks,
