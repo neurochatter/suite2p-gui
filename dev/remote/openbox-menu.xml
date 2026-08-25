@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Root menu for the VNC display: right-click the desktop.
 
-     The suite2p entry calls the env's python directly. `bash -lc "conda activate
-     s2p-dev && suite2p"` does NOT work here: the menu runs a non-interactive
-     shell with no conda hook, and it fails with
-        CondaError: Run 'conda init' before 'conda activate'
+     Every suite2p entry goes back through the s2p-vnc script rather than
+     calling python itself. That is what makes the menu the *best* way to launch
+     the GUI: the script sizes the window to the desktop as it currently is, and
+     by the time you are clicking this menu your viewer's RemoteResize has
+     already changed that size. Launching python directly skips the fitting.
+
+     The absolute path and the S2P_VNC_* assignments are baked in by
+     install_config, because openbox runs this command with no shell, no login
+     PATH and no conda hook. `bash -lc "conda activate s2p-dev; suite2p"` fails
+     here with `CondaError: Run 'conda init' before 'conda activate'`.
+     (No double hyphens in this file: XML forbids them inside a comment.)
 
      client-list-combined-menu is openbox's built-in window list. It is the way
      to get a minimised window back, so keep it in this menu. -->
@@ -12,20 +19,17 @@
 <menu id="root-menu" label="suite2p">
   <item label="suite2p (s2p-dev)">
     <action name="Execute">
-      <!-- redirected to the same file s2p-vnc log/term read, so terminal output
-           is available however suite2p was started. Without this it lands in the
-           Xtigervnc log mixed in with X server noise. -->
-      <command>bash -c "__PYTHON__ -u -m suite2p &gt;&gt; __LOG__ 2&gt;&amp;1"</command>
+      <command>env S2P_VNC_DISPLAY=__DISP__ S2P_VNC_PYTHON=__PYTHON__ __SELF__ gui</command>
     </action>
   </item>
   <item label="suite2p (with terminal)">
     <action name="Execute">
-      <command>gnome-terminal --title "suite2p" -- bash -c "__PYTHON__ -u -m suite2p 2&gt;&amp;1 | tee -a __LOG__"</command>
+      <command>env S2P_VNC_DISPLAY=__DISP__ S2P_VNC_PYTHON=__PYTHON__ __SELF__ gui -t</command>
     </action>
   </item>
   <item label="suite2p output">
     <action name="Execute">
-      <command>gnome-terminal --title "suite2p output" -- bash -c "tail -n 500 -f __LOG__"</command>
+      <command>env S2P_VNC_DISPLAY=__DISP__ S2P_VNC_PYTHON=__PYTHON__ __SELF__ term</command>
     </action>
   </item>
   <item label="Terminal">
