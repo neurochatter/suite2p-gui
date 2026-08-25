@@ -9,7 +9,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtGui, QtCore
 from qtpy.QtWidgets import QStyle, QProxyStyle
-from qtpy.QtWidgets import QMainWindow, QGridLayout, QCheckBox, QLabel, QLineEdit, QSlider, QSpinBox, QFileDialog, QPushButton, QToolButton, QButtonGroup, QWidget
+from qtpy.QtWidgets import QMainWindow, QGridLayout, QCheckBox, QLabel, QLineEdit, QSlider, QSpinBox, QFileDialog, QPushButton, QToolButton, QButtonGroup, QWidget, QApplication
 from scipy.ndimage import gaussian_filter1d
 from natsort import natsorted
 from tifffile import imread
@@ -22,6 +22,44 @@ from ..io import BinaryFile
 
 # arrow-key / slider step, in frames
 FRAME_DELTA_DEFAULT = 40
+
+# Opening size of the binary player. Qt will not shrink a window to the display
+# on its own, and 1200 px of height is taller than a 1080p screen -- the
+# play/pause buttons and the frame slider then sit below the bottom edge with no
+# way to reach them.
+#
+# The width here is nominal. The row of checkboxes across the top, "view red
+# channel" through "Z-plane:", puts the layout's minimumSizeHint at 1097x412, so
+# any width below 1097 is silently rounded up to it and only the height is
+# really ours to choose. 1200 is what makes the movie panel come out roughly
+# square once the button column and the slider rows have taken their share.
+DEFAULT_PLAYER_SIZE = (800, 1200)
+
+# where the window is placed within its screen, and what the window manager
+# adds around it
+WINDOW_OFFSET = 70
+FRAME_ALLOWANCE = 40
+
+
+def fit_to_screen(size, parent, offset=WINDOW_OFFSET, frame=FRAME_ALLOWANCE):
+    """(x, y, w, h) for a window of `size`, shrunk to fit `parent`'s screen.
+
+    A display with room gets the requested size unchanged, so the only thing
+    this changes is what used to happen on a screen too small to hold it. The
+    origin comes from the screen's available geometry rather than being absolute,
+    which also keeps the window on the same monitor as the GUI that opened it.
+    """
+    width, height = size
+    screen = parent.screen() if hasattr(parent, "screen") else None
+    if screen is None:
+        app = QApplication.instance()
+        screen = app.primaryScreen() if app is not None else None
+    if screen is None:
+        return offset, offset, width, height
+    avail = screen.availableGeometry()
+    width = max(1, min(width, avail.width() - offset - frame))
+    height = max(1, min(height, avail.height() - offset - frame))
+    return avail.x() + offset, avail.y() + offset, width, height
 
 
 class JumpToClickStyle(QProxyStyle):
@@ -60,8 +98,12 @@ class BinaryPlayer(QMainWindow):
     def __init__(self, parent=None):
         super(BinaryPlayer, self).__init__(parent)
         pg.setConfigOptions(imageAxisOrder="row-major")
-        self.setGeometry(70, 70, 1070, 1070)
+        self.setGeometry(*fit_to_screen(DEFAULT_PLAYER_SIZE, parent))
         self.setWindowTitle("View registered binary")
+        # closing must destroy the window, not just hide it: it is parented to
+        # the main GUI, so otherwise it lingers for the whole session holding
+        # its views, masks and any separately loaded F/z-stack
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.cwidget = QWidget(self)
         self.setCentralWidget(self.cwidget)
         self.l0 = QGridLayout()
@@ -695,9 +737,19 @@ class BinaryPlayer(QMainWindow):
         # it has to be stopped before the binaries go
         self.updateTimer.stop()
         self.close_binaries()
+        # WA_DeleteOnClose frees the Qt side, but the main window's handle on
+        # this player keeps its python attributes reachable as well
+        parent = self.parent()
+        if getattr(parent, "RW", None) is self:
+            parent.RW = None
         super(BinaryPlayer, self).closeEvent(event)
 
     def keyPressEvent(self, event):
+        # esc closes the window; close() rather than hide() is what runs
+        # closeEvent, where the playback timer and the binaries are released
+        if event.key() == QtCore.Qt.Key_Escape:
+            self.close()
+            return
         bid = -1
         if self.playButton.isEnabled():
             if event.modifiers() != QtCore.Qt.ShiftModifier:
