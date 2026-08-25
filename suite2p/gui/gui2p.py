@@ -738,7 +738,7 @@ class MainWindow(QMainWindow):
                 if choose or flip or replot:
                     if self.isROI:
                         self.ROI_remove()
-                    if not self.sizebtns.button(1).isChecked():
+                    if self.active_panel() is not None:
                         for btn in self.topbtns.buttons():
                             if btn.isChecked():
                                 btn.setStyleSheet(self.styleUnpressed)

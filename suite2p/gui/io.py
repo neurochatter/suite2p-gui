@@ -148,9 +148,8 @@ def enable_views_and_classifier(parent):
     for btn in parent.sizebtns.buttons():
         btn.setStyleSheet(parent.styleUnpressed)
         btn.setEnabled(True)
-        if btn.panel is None:
+        if btn.shows_all:
             btn.setChecked(True)
-            btn.setStyleSheet(parent.stylePressed)
             btn.press(parent)
     for b in range(3):
         if b == 0:
@@ -512,13 +511,11 @@ def save_redcell(parent):
 
 
 def update_cell_counts(parent):
-    """ show how many ROIs are in each panel, on that panel's size button """
+    """ show how many ROIs each view holds, on its size button """
     n = curation.counts(parent.cellstate)
     for btn in parent.sizebtns.buttons():
-        if btn.panel is None:
-            btn.setText("%s (%d)" % (btn.base_text, parent.cellstate.size))
-        else:
-            btn.setText("%s (%d)" % (btn.base_text, n[masks.PANEL_STATES[btn.panel]]))
+        shown = sum(n[masks.PANEL_STATES[i]] for i in btn.panels)
+        btn.setText("%s (%d)" % (btn.base_text, shown))
     # imported here: bulkgui imports io, so the dependency only works one way
     from . import bulkgui
     bulkgui.preview(parent)

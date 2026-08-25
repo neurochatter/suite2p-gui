@@ -39,23 +39,44 @@ def make_selection(parent):
     parent.l0.addWidget(parent.topedit, 0, 11, 1, 1)
 
 
-# one button to isolate each panel, plus one to show them all
-SIZEBTNS = [(" " + curation.PANEL_LABELS[s], i)
-            for i, s in enumerate(masks.PANEL_STATES)] + [(" all", None)]
+# pairs of curation states that get a view of their own, in button order. Two
+# panels side by side is the useful compromise when there is no room for three
+PANEL_PAIRS = ((curation.UNSORTED, curation.CELL),
+               (curation.NOTCELL, curation.UNSORTED))
+
+
+def _pair_view(states):
+    """ (label, panel indices) for a view showing `states` side by side """
+    panels = tuple(sorted(masks.PANEL_OF_STATE[s] for s in states))
+    label = " " + " + ".join(
+        curation.PANEL_ABBREV[masks.PANEL_STATES[i]] for i in panels)
+    return label, panels
+
+
+# one button to isolate each panel, one to show them all, then one per pair.
+# the second element is the panel indices that view shows, in screen order
+SIZEBTNS = ([(" " + curation.PANEL_LABELS[s], (i,))
+             for i, s in enumerate(masks.PANEL_STATES)] +
+            [(" all", tuple(range(masks.NPANEL)))] +
+            [_pair_view(states) for states in PANEL_PAIRS])
 
 
 # minimize view
 def make_cellnotcell(parent):
-    """ buttons to isolate one ROI panel, each labelled with its ROI count """
+    """ buttons to pick which ROI panels are shown, labelled with ROI counts """
     parent.sizebtns = QButtonGroup(parent)
-    for b, (label, panel) in enumerate(SIZEBTNS):
+    for b, (label, panels) in enumerate(SIZEBTNS):
         btn = SizeButton(b, label, parent)
-        btn.panel = panel
+        btn.panels = panels
+        # the panel shown on its own, None when the view shows more than one.
+        # several places key single-panel-only behaviour off this
+        btn.panel = panels[0] if len(panels) == 1 else None
+        btn.shows_all = len(panels) == masks.NPANEL
         btn.base_text = label
         parent.sizebtns.addButton(btn, b)
         parent.l0.addWidget(btn, 0, 12 + 2 * b, 1, 2)
         btn.setEnabled(False)
-        if panel is None:
+        if btn.shows_all:
             btn.setChecked(True)
     parent.sizebtns.setExclusive(True)
 
@@ -123,17 +144,18 @@ class SizeButton(QPushButton):
     def press(self, parent):
         ts = 100
         layout = parent.win.ci.layout
+        for btn in parent.sizebtns.buttons():
+            style = parent.stylePressed if btn is self else parent.styleUnpressed
+            btn.setStyleSheet(style)
+        # the leftmost visible panel is the one the rest follow. a hidden panel
+        # is squeezed to a sliver, and aspect lock would drag that shape onto
+        # anything linked to it, so it is neither master nor follower
+        master = self.panels[0]
         for i, p in enumerate(parent.panels):
-            # a hidden panel must not drag the shared view range around
-            if self.panel is None or i == self.panel:
-                layout.setColumnStretchFactor(i, ts)
-            else:
-                layout.setColumnStretchFactor(i, 0)
-            if i == 0:
-                continue
-            if self.panel is None:
-                p.setXLink("plot1")
-                p.setYLink("plot1")
+            layout.setColumnStretchFactor(i, ts if i in self.panels else 0)
+            if i != master and i in self.panels:
+                p.setXLink("plot%d" % (master + 1))
+                p.setYLink("plot%d" % (master + 1))
             else:
                 p.linkView(p.XAxis, view=None)
                 p.linkView(p.YAxis, view=None)
