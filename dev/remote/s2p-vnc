@@ -9,19 +9,93 @@
 #   s2p-vnc start | stop | restart | status | gui [-t] | log [-f] | term
 #           | config | restore | password
 #
+# Options (start/gui): --1080 | --1440 | --geometry WxH | --dpi N|auto|off
+#
 set -euo pipefail
 
 # readlink -f so the script still finds xstartup/openbox-menu.xml when it is
 # invoked through a symlink (e.g. ~/.local/bin/s2p-vnc -> dev/remote/s2p-vnc).
-HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+HERE="$(cd "$(dirname "$SELF")" && pwd)"
 DISP="${S2P_VNC_DISPLAY:-2}"
 GEOMETRY="${S2P_VNC_GEOMETRY:-2560x1440}"
+FONT_DPI="${S2P_VNC_FONT_DPI:-auto}"
 CONDA_ENV="${S2P_VNC_ENV:-s2p-dev}"
 ENV_PYTHON="${S2P_VNC_PYTHON:-$HOME/anaconda3/envs/$CONDA_ENV/bin/python}"
 PORT=$((5900 + DISP))
 LOG="$HOME/.vnc/suite2p-$DISP.log"
+GUI_TERM=0
+FOLLOW=0
 
 die() { echo "s2p-vnc: $*" >&2; exit 1; }
+
+# --- fitting the suite2p window to a short desktop --------------------------
+#
+# The main window cannot be made shorter than its layout's minimumSizeHint, and
+# on a 1080p desktop that hint is taller than the screen: the bottom trace strip
+# and its checkbox row end up below the edge, unreachable. What shrinks the hint
+# is font size, because nearly every row in the left panel is one line of text
+# tall -- so QT_FONT_DPI (Qt's points-to-pixels number, default 96) is the knob.
+#
+# QT_SCALE_FACTOR is the obvious alternative and it does not work here. Any
+# fractional value renders this GUI with the entire left panel unpainted and the
+# "ROIs On" row clipped -- measured on Qt 5.15.11 at 0.9/0.8/0.75. QT_FONT_DPI
+# leaves the device pixel ratio at 1 and paints correctly at every value below.
+#
+# Measured minimumSizeHint of MainWindow with no folder loaded (the larger of
+# the two cases, so fitting it fits the loaded one too), under Fusion + the dark
+# stylesheet, via minimumSizeHint() on display :7 at 1920x1080:
+#
+#     QT_FONT_DPI   96    88    80    76    72    68    64
+#     min height   1136  1069  1041  1022   960   929   910
+#     min width    1341  1232  1166  1136  1083  1049  1039
+#
+# 84 is omitted because it measured 1067, two pixels off 88 -- no room bought
+# for the smaller text. Width is never the binding constraint on a screen wide
+# enough to be worth using, so only height is checked.
+DPI_LADDER="96:1136 88:1069 80:1041 76:1022 72:960 68:929 64:910"
+
+# Openbox's frame is 22 px above the window and 5 below (_NET_FRAME_EXTENTS);
+# 30 covers that with a little room.
+FRAME_PX=30
+
+# Largest ladder rung whose window fits in $1 pixels of desktop height. Returns
+# 1 (and still echoes the smallest rung) when nothing fits.
+fit_font_dpi() {
+    local avail=$(( $1 - FRAME_PX )) pair dpi need
+    for pair in $DPI_LADDER; do
+        dpi="${pair%%:*}"; need="${pair##*:}"
+        if [ "$need" -le "$avail" ]; then echo "$dpi"; return 0; fi
+    done
+    echo "${DPI_LADDER##* }" | cut -d: -f1
+    return 1
+}
+
+desktop_size() {
+    DISPLAY=":$DISP" xdpyinfo 2>/dev/null | awk '/dimensions:/{print $2; exit}'
+}
+
+# Echoes the QT_FONT_DPI to launch with, or nothing to leave Qt at its default.
+# Read at launch time, not at start time, which is the point: the viewer's
+# RemoteResize has usually already changed the desktop size by then.
+resolve_font_dpi() {
+    local size h dpi
+    case "$FONT_DPI" in
+        off) return 0 ;;
+        auto)
+            size="$(desktop_size)"
+            h="${size##*x}"
+            if [ -z "$h" ]; then return 0; fi
+            if ! dpi="$(fit_font_dpi "$h")"; then
+                echo "s2p-vnc: warning: desktop is $size -- the suite2p window \
+does not fit even at QT_FONT_DPI=$dpi. Turn off the viewer's DPI scaling (see \
+README) or maximise it; the desktop needs about 1080 px of height." >&2
+            fi
+            if [ "$dpi" != 96 ]; then echo "$dpi"; fi
+            ;;
+        *) echo "$FONT_DPI" ;;
+    esac
+}
 
 # The VNC server must bind somewhere reachable but not public. The tailnet
 # address is authenticated and encrypted before VNC's own auth even applies.
@@ -72,6 +146,7 @@ install_config() {
             "$HOME/.config/openbox/rc.xml"
     fi
     sed -e "s|__PYTHON__|$ENV_PYTHON|g" -e "s|__LOG__|$LOG|g" \
+        -e "s|__SELF__|$SELF|g" -e "s|__DISP__|$DISP|g" \
         "$HERE/openbox-menu.xml" > "$HOME/.config/openbox/menu.xml"
 }
 
@@ -119,6 +194,8 @@ sudo apt install tigervnc-standalone-server tigervnc-common openbox"
         die "server started but is not listening on $addr:$PORT -- run '$0 status'"
     fi
     echo "VNC session up:  $addr:$PORT   (display :$DISP, $GEOMETRY, TLSVnc)"
+    echo "Note: the viewer's RemoteResize overrides $GEOMETRY once you connect;"
+    echo "      relaunch the GUI afterwards ('s2p-vnc gui') to refit to it."
     echo "Launching suite2p..."
     cmd_gui
 }
@@ -132,9 +209,14 @@ cmd_gui() {
     if [ ! -e "/tmp/.X11-unix/X$DISP" ]; then
         die "display :$DISP is not running -- '$0 start'"
     fi
-    if [ "${1:-}" = "-t" ]; then
+    if [ "$GUI_TERM" = 1 ]; then
         cmd_gui_term
         return
+    fi
+    local dpi; dpi="$(resolve_font_dpi)"
+    if [ -n "$dpi" ]; then
+        export QT_FONT_DPI="$dpi"
+        echo "fitting to $(desktop_size) desktop: QT_FONT_DPI=$dpi"
     fi
     DISPLAY=":$DISP" nohup "$ENV_PYTHON" -u -m suite2p >>"$LOG" 2>&1 &
     disown
@@ -148,9 +230,18 @@ cmd_gui_term() {
     command -v gnome-terminal >/dev/null || die "gnome-terminal not found"
     local bus; bus="$(session_bus)"
     [ -n "$bus" ] || echo "s2p-vnc: warning: no session bus found for :$DISP" >&2
+    # gnome-terminal is D-Bus activated: the shell it spawns inherits the
+    # terminal server's environment, not ours, so QT_FONT_DPI has to travel
+    # inside the command string rather than being exported here.
+    local dpi pre=""
+    dpi="$(resolve_font_dpi)"
+    if [ -n "$dpi" ]; then
+        pre="QT_FONT_DPI=$dpi "
+        echo "fitting to $(desktop_size) desktop: QT_FONT_DPI=$dpi"
+    fi
     DISPLAY=":$DISP" DBUS_SESSION_BUS_ADDRESS="$bus" \
         nohup gnome-terminal --title "suite2p" \
-              -- bash -c "'$ENV_PYTHON' -u -m suite2p 2>&1 | tee -a '$LOG'" \
+              -- bash -c "$pre'$ENV_PYTHON' -u -m suite2p 2>&1 | tee -a '$LOG'" \
         >/dev/null 2>&1 &
     disown
     echo "suite2p starting on :$DISP in its own terminal window"
@@ -161,7 +252,7 @@ cmd_gui_term() {
 # $LOG rather than to a terminal. These two put it back in front of you.
 cmd_log() {
     [ -f "$LOG" ] || die "no output yet at $LOG -- has suite2p been started?"
-    if [ "${1:-}" = "-f" ]; then
+    if [ "$FOLLOW" = 1 ]; then
         tail -n 200 -f "$LOG"
     else
         tail -n 200 "$LOG"
@@ -225,17 +316,74 @@ cmd_restore() {
     done
 }
 
-case "${1:-}" in
+usage() {
+    cat >&2 <<USAGE
+usage: $(basename "$0") <command> [options]
+
+commands:
+  start        start the desktop and launch suite2p on it
+  stop         kill the desktop and everything on it
+  restart      stop, then start
+  status       desktop size, bind address, clients, window list
+  gui [-t]     launch suite2p on the running desktop (-t: in its own terminal)
+  log [-f]     suite2p's terminal output (-f: follow)
+  term         same output, in a window on the VNC desktop
+  config       reinstall xstartup and the openbox menu from the repo copies
+  restore      un-minimise windows
+  password     set ~/.vnc/passwd
+
+options (start, restart, gui):
+  --1080             desktop 1920x1080 -- for a 1080p client
+  --1440             desktop 2560x1440 -- the default
+  --geometry WxH     desktop of an arbitrary size
+  --dpi N|auto|off   font scaling for the suite2p window. auto (default) picks
+                     the largest size whose window fits the desktop's height;
+                     off leaves Qt alone; N forces a QT_FONT_DPI (96 is Qt's
+                     default, 80 fits 1080p, lower is smaller still).
+
+environment: S2P_VNC_DISPLAY (default $DISP), S2P_VNC_GEOMETRY, S2P_VNC_FONT_DPI,
+             S2P_VNC_ENV, S2P_VNC_PYTHON
+USAGE
+}
+
+CMD="${1:-}"
+[ $# -gt 0 ] && shift
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --1080)     GEOMETRY="1920x1080" ;;
+        --1440)     GEOMETRY="2560x1440" ;;
+        --geometry) shift; [ $# -gt 0 ] || die "--geometry needs WxH"
+                    GEOMETRY="$1" ;;
+        --dpi)      shift; [ $# -gt 0 ] || die "--dpi needs N, auto or off"
+                    FONT_DPI="$1" ;;
+        -t)         GUI_TERM=1 ;;
+        -f)         FOLLOW=1 ;;
+        -h|--help)  usage; exit 0 ;;
+        *)          die "unknown option: $1 (try '$(basename "$0") --help')" ;;
+    esac
+    shift
+done
+
+case "$GEOMETRY" in
+    [0-9]*x[0-9]*) ;;
+    *) die "bad geometry '$GEOMETRY' -- want WxH, e.g. 1920x1080" ;;
+esac
+case "$FONT_DPI" in
+    auto|off|[0-9]*) ;;
+    *) die "bad --dpi '$FONT_DPI' -- want a number, 'auto' or 'off'" ;;
+esac
+
+case "$CMD" in
     start)    cmd_start ;;
     stop)     cmd_stop ;;
     restart)  cmd_stop || true; sleep 1; cmd_start ;;
     status)   cmd_status ;;
-    gui)      cmd_gui "${2:-}" ;;
-    log)      cmd_log "${2:-}" ;;
+    gui)      cmd_gui ;;
+    log)      cmd_log ;;
     term)     cmd_term ;;
     config)   cmd_config ;;
     restore)  cmd_restore ;;
     password) cmd_password ;;
-    *) echo "usage: $(basename "$0") {start|stop|restart|status|gui [-t]|log [-f]|term|config|restore|password}" >&2
-       exit 2 ;;
+    *)        usage; exit 2 ;;
 esac

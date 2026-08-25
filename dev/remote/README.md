@@ -65,7 +65,8 @@ The script resolves its own location with `readlink -f`, so it still finds
 ## Daily use
 
 ```bash
-dev/remote/s2p-vnc start        # start desktop + GUI
+dev/remote/s2p-vnc start        # start desktop + GUI (2560×1440)
+dev/remote/s2p-vnc start --1080 # ...at 1920×1080 instead, for a 1080p client
 dev/remote/s2p-vnc status       # desktop size, bind address, clients, window list
 dev/remote/s2p-vnc gui          # launch another suite2p on the running desktop
 dev/remote/s2p-vnc gui -t       # ...attached to its own terminal window
@@ -76,6 +77,49 @@ dev/remote/s2p-vnc config       # reinstall xstartup/menu from the repo copies
 dev/remote/s2p-vnc restore      # un-minimise windows (see Troubleshooting)
 dev/remote/s2p-vnc stop         # kill the desktop and everything on it
 ```
+
+### Screen size and scaling
+
+The suite2p main window has a hard floor on its height. The left panel is ~47 grid
+rows of one-line-tall widgets, so the layout's `minimumSizeHint` comes out at
+**1341×1136** with no folder loaded (measured directly on this tree), and Qt will not
+let the window be shorter than that. On a 1440p desktop it fits with 300 px to spare.
+On a 1080p one it does not: the bottom trace strip and the checkbox row under it fall
+off the screen, with no way to scroll to them.
+
+So the script scales the GUI down to fit. **`--1080` sets the desktop geometry; the
+fitting is automatic and separate from it**, measured against whatever size the desktop
+actually is at the moment the GUI is launched:
+
+```bash
+s2p-vnc start --1080          # desktop 1920×1080, GUI fitted to it
+s2p-vnc gui                   # refit to the desktop as it is right now
+s2p-vnc gui --dpi 72          # force a specific size
+s2p-vnc gui --dpi off         # no scaling, the old behaviour
+```
+
+`gui` is the one to reach for after connecting, because **`RemoteResize` has by then
+already resized the desktop to your viewer window** and the fit is computed from the
+real number. The desktop's right-click menu goes through `s2p-vnc gui` for the same
+reason, so launching from there is fitted too. Nothing changes on a 1440p client: the
+fit resolves to Qt's default and no scaling is applied.
+
+| desktop height | chosen `QT_FONT_DPI` | resulting window |
+|---|---|---|
+| 1440 | 96 (default, untouched) | 1500×1136 |
+| 1100 | 88 | 1500×1069 |
+| 1080 | 80 | 1500×1041 |
+| 1000 | 72 | 1500×960 |
+| below ~960 | 64, with a warning | 1500×910 |
+
+**`QT_FONT_DPI`, not `QT_SCALE_FACTOR`.** The scale factor is the obvious knob and it
+is broken for this GUI: every fractional value tested on Qt 5.15.11 (0.9, 0.8, 0.75)
+renders the main window with the **entire left panel unpainted** and the `ROIs On` row
+clipped. `QT_FONT_DPI` leaves the device pixel ratio at 1, changes only the
+points-to-pixels conversion, and paints correctly all the way down.
+
+If the fit warns that nothing fits, the desktop is shorter than ~960 px, and the cause
+is almost always the client-side DPI setting below rather than the monitor.
 
 ### Seeing terminal output
 
@@ -106,7 +150,9 @@ however suite2p was started. `config` is what installs that menu on an
 already-running desktop — `start` only installs it when creating a new one.
 
 Environment overrides: `S2P_VNC_DISPLAY` (default 2), `S2P_VNC_GEOMETRY`
-(default 2560x1440), `S2P_VNC_ENV` (default `s2p-dev`), `S2P_VNC_PYTHON`.
+(default 2560x1440), `S2P_VNC_FONT_DPI` (default `auto`), `S2P_VNC_ENV` (default
+`s2p-dev`), `S2P_VNC_PYTHON`. `--1080`/`--1440`/`--geometry` and `--dpi` are the
+command-line equivalents of the middle two.
 
 **`stop` kills every process on that desktop.** Save your curation first.
 
@@ -128,6 +174,11 @@ viewport, and Windows then upscales the result back to 2560×1440 — so the ima
 soft *and* there is not enough vertical room for the suite2p window (see below).
 With it, you get a pixel-exact 2560×1440.
 
+This bites hardest on a **1080p laptop**, where the margin is gone to begin with: at
+125% scaling a maximised viewer reports only 1536×801, which is too short for the
+suite2p window at any font size the fitter will pick. Turn the override on and you get
+the full 1920×1080, which `--1080` then fits comfortably.
+
 ### Encoding settings
 
 Defaults ("Auto select" on) are fine for normal use. To reproduce the benchmark
@@ -138,7 +189,7 @@ below, turn Auto off and set Tight / Quality 8 / Compression 2.
 | Symptom | Cause and fix |
 |---|---|
 | Connects only from the host, not over the tailnet | `tigervncserver` **silently rewrites `-localhost no` to `-localhost=1`** whenever the security type is unencrypted, so plain `VncAuth` can only ever bind to loopback. The script uses `TLSVnc`, which satisfies that policy *and* encrypts. Confirm the real bind address with `s2p-vnc status`, never the "New Xtigervnc server" message. |
-| suite2p window is taller than the screen; can't reach the bottom | The layout's `minimumSizeHint` is **1345×1117** with a folder loaded (1407×1177 with none), so the window cannot be shorter than ~1120–1180 px regardless of what `gui2p.py:41` requests. Give the desktop ≥1210 px of height. If your viewport is genuinely short, `l0.setVerticalSpacing(4)` → `(2)` (gui2p.py:167) drops that to ~1025–1085 — 47 grid rows × 2 px of reclaimed gap. |
+| suite2p window is taller than the screen; can't reach the bottom | The layout's `minimumSizeHint` is **1341×1136** with no folder loaded, so at the default font size the window cannot be shorter than that, regardless of what `gui2p.py:41` requests. `s2p-vnc gui` now scales the fonts to fit the desktop automatically — see *Screen size and scaling*. If even the smallest step does not fit, the desktop itself is too short: fix the viewer's DPI scaling. |
 | Left panel and bottom strip are white/grey instead of white-on-black | Something created a bare `QApplication` and called `MainWindow()` directly, skipping the three lines `gui2p.run()` performs: `setStyle("Fusion")`, `setPalette(utils.DarkPalette())`, `setStyleSheet(utils.stylesheet())`. Launch via `s2p-vnc gui` or the desktop menu, both of which go through `run()`. |
 | Right-clicking the desktop does nothing | Ubuntu's stock `rc.xml` loads `/var/lib/openbox/debian-menu.xml` first; that file doesn't exist without the `menu` package, and its absence breaks the whole root menu. `s2p-vnc start` installs a user `rc.xml` with that line removed. |
 | Menu's suite2p entry fails with `CondaError: Run 'conda init' before 'conda activate'` | The menu runs a non-interactive shell with no conda hook. The generated `menu.xml` calls the env's python by absolute path instead. |
