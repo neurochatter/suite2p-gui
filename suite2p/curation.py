@@ -31,6 +31,8 @@ STATES = (UNSORTED, CELL, NOTCELL)
 STATE_NAMES = {UNSORTED: "unsorted", CELL: "cell", NOTCELL: "not cell"}
 # plural form, for labelling a whole panel
 PANEL_LABELS = {UNSORTED: "unsorted", CELL: "cells", NOTCELL: "not cells"}
+# abbreviated form, for labelling a view that shows two panels at once
+PANEL_ABBREV = {UNSORTED: "Un.", CELL: "C.", NOTCELL: "N.C."}
 
 # left-to-right order of the ROI panels in the GUI; flip this to put cells on the
 # left again. Mask arrays are indexed by state value, not by screen column, so

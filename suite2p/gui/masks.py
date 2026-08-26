@@ -941,7 +941,8 @@ class ColorButton(QPushButton):
                 parent.colorbtns.button(b).setStyleSheet(parent.styleUnpressed)
         self.setStyleSheet(parent.stylePressed)
         parent.ops_plot["color"] = bid
-        if not parent.sizebtns.button(1).isChecked():
+        # top-n selection only makes sense while a single panel is isolated
+        if parent.active_panel() is not None:
             if bid == 0:
                 for b in [1, 2]:
                     parent.topbtns.button(b).setEnabled(False)
