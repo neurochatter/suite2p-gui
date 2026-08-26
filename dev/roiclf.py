@@ -10,8 +10,12 @@ Why it beats the stock classifier: the stock model uses three features
 cells as a human accepts. This one uses 88 dimensionless features -- shape, trace
 dynamics and summary-image contrast -- every one of which is either a ratio, a
 correlation or a normalised score, so nothing carries a session's absolute scale.
-Measured leave-one-mouse-out: average precision 0.886 against the stock 0.62, and
-the review needed to recover 95% of true cells drops from ~670 ROIs to ~311.
+Measured leave-one-session-out over the four curated sessions: mean average precision
+0.919, and the review needed to recover 95% of true cells is ~17% of the session
+(the stock classifier needed ~48% when it was last measured on two of them).
+
+`curve` re-runs that check at every training-set size, which is how you tell whether
+another curated session is still buying accuracy.
 
     # score a plane and write iscell.npy (keeps a one-time backup)
     python dev/roiclf.py apply /path/to/suite2p/plane0
@@ -27,6 +31,9 @@ the review needed to recover 95% of true cells drops from ~670 ROIs to ~311.
 
     # rebuild the model from scratch over an explicit list of curated sessions
     python dev/roiclf.py train /path/a/plane0 /path/b/plane0
+
+    # is the model still improving as sessions are added?
+    python dev/roiclf.py curve --plot
 
 The model file (`dev/roiclf_model.npz`) holds the training feature table and labels,
 not a pickled estimator -- the model is refit on load, which takes about a second.
@@ -370,11 +377,36 @@ def load_model(path=DEFAULT_MODEL):
     d = np.load(path, allow_pickle=True)
     return {"X": np.asarray(d["X"], float), "y": np.asarray(d["y"], int),
             "names": [str(v) for v in d["names"]], "sources": [str(v) for v in d["sources"]],
+            "groups": np.asarray(d["groups"], int) if "groups" in d.files else None,
             "created": str(d["created"]), "version": int(d["version"])}
 
 
-def save_model(path, X, y, names, sources):
+def model_groups(model):
+    """Which source session each training row came from.
+
+    Stored in the model file since 2026-08-26. Older files predate it, so fall back
+    to recounting the labelled ROIs in each source directory -- which needs the data
+    to be reachable. Any `train` or `add` writes the array and removes the need.
+    """
+    if model["groups"] is not None:
+        return model["groups"]
+    sizes = []
+    for D in model["sources"]:
+        if not os.path.exists(os.path.join(D, "cellstate.npy")):
+            raise SystemExit(f"this model file predates stored group labels, and {D}\n"
+                             "is not reachable to recount it. Re-run `train` over the "
+                             "sources to write the groups in.")
+        sizes.append(int((labels_of(D) >= 0).sum()))
+    if sum(sizes) != len(model["y"]):
+        raise SystemExit(f"cannot reconstruct session boundaries: sources now hold "
+                         f"{sum(sizes)} labelled ROIs but the model holds {len(model['y'])}. "
+                         "Re-run `train` over the sources.")
+    return np.repeat(np.arange(len(sizes)), sizes)
+
+
+def save_model(path, X, y, names, sources, groups):
     np.savez(path, X=X, y=y, names=np.array(names), sources=np.array(sources),
+             groups=np.asarray(groups, int),
              created=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
              version=FEATURE_VERSION)
 
@@ -400,8 +432,13 @@ def describe(model):
     print(f"model: {len(model['y'])} labelled ROIs, {n_cell} cells ({n_cell/len(model['y']):.1%}), "
           f"{len(relative_columns(model['names']))} of {len(model['names'])} features used")
     print(f"  built {model['created']} from:")
-    for s in model["sources"]:
-        print(f"    {s}")
+    g = model["groups"]
+    for i, s in enumerate(model["sources"]):
+        if g is None:
+            print(f"    {s}")
+        else:
+            m = g == i
+            print(f"    {s}  ({int(m.sum())} ROIs, {int((model['y'][m] == 1).sum())} cells)")
 
 
 # ---------------------------------------------------------------------------
@@ -453,7 +490,8 @@ def cmd_train(a):
         print(f"  {int(m.sum())} labelled ROIs, {int((y == 1).sum())} cells")
         Xs.append(X[m]); ys.append(y[m].astype(int)); srcs.append(D)
     X = np.vstack(Xs); y = np.concatenate(ys)
-    save_model(a.out, X, y, names, srcs)
+    groups = np.repeat(np.arange(len(ys)), [len(v) for v in ys])
+    save_model(a.out, X, y, names, srcs, groups)
     print(f"\nwrote {a.out}")
     describe(load_model(a.out))
     if len(srcs) > 1:
@@ -496,9 +534,11 @@ def cmd_add(a):
     print(f"adding {int(m.sum())} labelled ROIs ({int((y == 1).sum())} cells)")
     if not a.dry_run:
         shutil.copy(a.model, a.model + ".prev")
+        g = model_groups(model)
         save_model(a.model, np.vstack([model["X"], X[m]]),
                    np.concatenate([model["y"], y[m].astype(int)]),
-                   names, model["sources"] + [D])
+                   names, model["sources"] + [D],
+                   np.concatenate([g, np.full(int(m.sum()), len(model["sources"]))]))
         print(f"updated {a.model}  (previous kept at {a.model}.prev)")
         describe(load_model(a.model))
     else:
@@ -589,6 +629,102 @@ def cmd_apply(a):
           "review the rest.")
 
 
+def _subsets(pool, k, cap, rng):
+    """All k-subsets of pool, or `cap` of them sampled without replacement."""
+    from itertools import combinations
+    all_ = list(combinations(pool, k))
+    if len(all_) <= cap:
+        return all_
+    idx = rng.choice(len(all_), cap, replace=False)
+    return [all_[i] for i in sorted(idx)]
+
+
+def cmd_curve(a):
+    """Is the model still getting better as sessions are added?
+
+    For every held-out session, train on k of the others for k = 1 .. n-1 and average
+    over the subsets of that size. Reading down a column is the usual leave-one-out
+    check; reading across a row is what an extra session actually buys.
+    """
+    from sklearn.metrics import average_precision_score, roc_auc_score
+    model = load_model(a.model)
+    g = model_groups(model)
+    srcs = model["sources"]
+    n = len(srcs)
+    if n < 3:
+        raise SystemExit(f"only {n} session(s) in the model; a curve needs at least 3")
+    cols = relative_columns(model["names"])
+    Xs = [model["X"][g == i][:, cols] for i in range(n)]
+    ys = [model["y"][g == i] for i in range(n)]
+    labs = [_label(s) for s in srcs]
+    rng = np.random.default_rng(0)
+
+    ap = np.zeros((n, n - 1)); auc = np.zeros((n, n - 1)); rev = np.zeros((n, n - 1))
+    spread = np.zeros((n, n - 1, 2))
+    for i in range(n):
+        others = [j for j in range(n) if j != i]
+        for ki, k in enumerate(range(1, n)):
+            va, vu, vr = [], [], []
+            for tr in _subsets(others, k, a.max_subsets, rng):
+                clf = make_clf(0)
+                clf.fit(np.vstack([Xs[j] for j in tr]), np.concatenate([ys[j] for j in tr]))
+                p = clf.predict_proba(Xs[i])[:, 1]
+                va.append(average_precision_score(ys[i], p))
+                vu.append(roc_auc_score(ys[i], p))
+                vr.append(workload(ys[i], p))
+            ap[i, ki], auc[i, ki], rev[i, ki] = np.mean(va), np.mean(vu), np.mean(vr)
+            spread[i, ki] = (min(va), max(va))
+        print(f"  {labs[i]} done", flush=True)
+
+    w = max(len(l) for l in labs)
+    hdr = "  ".join(f"k={k}".rjust(7) for k in range(1, n))
+    print(f"\nlearning curve over {n} sessions -- each row is held out, "
+          f"each column is how many\nof the remaining sessions it was trained on "
+          f"(mean over all subsets of that size).\n")
+    for title, M, fmt in (("average precision", ap, "{:7.4f}"),
+                          ("AUC", auc, "{:7.4f}"),
+                          ("ROIs to review for 95% recall", rev, "{:7.0f}")):
+        print(f"{title}:")
+        print(f"  {'held out'.ljust(w)}  {hdr}")
+        for i in range(n):
+            print(f"  {labs[i].ljust(w)}  " + "  ".join(fmt.format(v) for v in M[i]))
+        print(f"  {'mean'.ljust(w)}  " + "  ".join(fmt.format(v) for v in M.mean(axis=0)))
+        print()
+
+    d_ap = ap.mean(axis=0)[-1] - ap.mean(axis=0)[-2]
+    d_rev = rev.mean(axis=0)[-1] - rev.mean(axis=0)[-2]
+    print(f"last step ({n-2} -> {n-1} training sessions): mean AP {d_ap:+.4f}, "
+          f"mean review workload {d_rev:+.0f} ROIs")
+    print("still improving" if d_ap > 0.002 else
+          "flat -- extra sessions are no longer buying accuracy")
+
+    if a.plot:
+        _plot_curve(a.plot, labs, ap, rev, [len(v) for v in ys], spread)
+        print(f"\nwrote {a.plot}")
+
+
+def _plot_curve(path, labs, ap, rev, nroi, spread):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    ks = np.arange(1, ap.shape[1] + 1)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+    for ax, M, ttl, yl in ((axes[0], ap, "average precision", "AP (held-out session)"),
+                           (axes[1], rev / np.array(nroi)[:, None] * 100,
+                            "review workload", "ROIs to review for 95% recall (%)")):
+        for i, l in enumerate(labs):
+            ax.plot(ks, M[i], "o-", lw=1, ms=4, alpha=0.55, label=l)
+        ax.plot(ks, M.mean(axis=0), "o-", color="k", lw=2.4, ms=6, label="mean")
+        ax.set_xticks(ks); ax.set_xlabel("training sessions"); ax.set_ylabel(yl)
+        ax.set_title(ttl); ax.grid(alpha=0.25)
+    axes[0].fill_between(ks, spread[:, :, 0].mean(axis=0), spread[:, :, 1].mean(axis=0),
+                         color="k", alpha=0.08, lw=0)
+    axes[1].legend(fontsize=7, loc="upper right")
+    fig.suptitle("roiclf: held-out performance vs. number of training sessions", y=1.0)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+
+
 def cmd_info(a):
     describe(load_model(a.model))
 
@@ -637,6 +773,14 @@ def main(argv=None):
     p.add_argument("plane"); common(p, with_model=False)
     p.add_argument("-o", "--out", help="also write the table here")
     p.set_defaults(func=cmd_extract)
+
+    p = sub.add_parser("curve", help="held-out performance vs. number of training sessions")
+    p.add_argument("--model", default=DEFAULT_MODEL)
+    p.add_argument("--plot", nargs="?", const="roiclf_curve.png", default=None,
+                   metavar="PNG", help="also write a plot (default roiclf_curve.png)")
+    p.add_argument("--max-subsets", type=int, default=8,
+                   help="cap on training subsets averaged per cell (default 8)")
+    p.set_defaults(func=cmd_curve)
 
     p = sub.add_parser("info", help="describe the model file")
     p.add_argument("--model", default=DEFAULT_MODEL)

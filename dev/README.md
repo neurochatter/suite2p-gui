@@ -22,12 +22,16 @@ trace dynamics, contrast against the local surround in the summary images — ke
 the 88 that carry no absolute scale, and runs a gradient-boosted model trained on
 sessions you have already curated by hand.
 
-Measured by training on one mouse and scoring a *different* mouse:
+Measured by training on every curated session but one and scoring the one held out,
+averaged over the four sessions currently in the model:
 
 | | stock classifier | `roiclf.py` |
 |---|---|---|
-| average precision | 0.62 | **0.886** |
-| ROIs to review to find 95% of true cells | ~670 | **~311** |
+| average precision | 0.62 | **0.919** |
+| ROIs to review to find 95% of true cells | ~670 | **~253** |
+
+The stock column was measured on the first two sessions only; its backups have since
+been invalidated by ROI merges, so it has not been re-run on all four.
 
 It writes its probabilities into `iscell.npy` column 1, which is exactly what the
 GUI's bulk-sort panel thresholds. Nothing else about your session changes.
@@ -91,6 +95,14 @@ easier — pooling two mice measurably beat either one alone.
 
 Only add sessions you have finished reviewing. Adding a half-sorted session
 teaches the model your unfinished guesses.
+
+### 4. Check that the session actually helped
+
+```bash
+python dev/roiclf.py curve --plot
+```
+
+See *Is it still improving?* below.
 
 ## Checking that it works
 
@@ -188,21 +200,66 @@ session, score the held-out one. **That is the only honest performance number
 available**, so read it. Currently:
 
 ```
-held out 757460_ms2/collated_aligned_newclf: AUC 0.9859  AP 0.8973  review@95% 221/1393
-held out 757460_ms3/collated_aligned:        AUC 0.9733  AP 0.8790  review@95% 295/1402
+held out 757460_ms2/collated_aligned_newclf: AUC 0.9893  AP 0.9135  review@95% 209/1393
+held out 757460_ms3/collated_aligned:        AUC 0.9810  AP 0.9105  review@95% 302/1402
+held out 757460_ms1/collated_aligned:        AUC 0.9906  AP 0.9323  review@95% 204/1367
+held out 755774_ms4/collated_aligned:        AUC 0.9883  AP 0.9178  review@95% 296/1651
 ```
+
+The file also stores a `groups` array — which source session each training row came
+from — which is what lets `curve` rebuild those splits without the data being mounted.
+
+## Is it still improving?
+
+```bash
+python dev/roiclf.py curve            # table only
+python dev/roiclf.py curve --plot     # also writes roiclf_curve.png
+```
+
+`curve` answers the question you actually have after curating a session: *was that
+worth it?* For every held-out session it trains on **k** of the others, for k = 1 up
+to n−1, averaging over every subset of that size. Reading down a column is the
+ordinary leave-one-out check; reading **across a row** is what each extra session
+bought. It needs at least three sessions, uses the cached feature table in the model
+file, and takes about half a minute.
+
+At four sessions it is still climbing, and the gain has not started to flatten:
+
+```
+average precision:
+  held out                                k=1      k=2      k=3
+  757460_ms2/collated_aligned_newclf   0.8759   0.9023   0.9135
+  757460_ms3/collated_aligned          0.8527   0.8970   0.9105
+  757460_ms1/collated_aligned          0.8938   0.9182   0.9323
+  755774_ms4/collated_aligned          0.8706   0.9027   0.9178
+  mean                                 0.8732   0.9051   0.9185
+
+ROIs to review for 95% recall:
+  mean                                    286      267      253
+```
+
+Every session improves on every other session, which is the shape you want — it means
+the model is learning what a cell looks like, not what one mouse looks like. Watch two
+things as you add more: the mean AP rising, and the **spread between rows shrinking**.
+When a new session lands on the mean instead of below it, the model has generalised to
+it before ever seeing it.
+
+Stop adding sessions when a row stops climbing between its last two columns. The
+printed verdict line calls that: `still improving` vs `flat`.
 
 ## When to distrust it
 
-- **Predicted cell rate far from 10–15%.** The model was trained on two mice with
-  11.4% and 13.4% true cell rates. A very different rate means the new session does
+- **Predicted cell rate far from 10–15%.** The model was trained on four mice with
+  true cell rates of 11.4%, 13.4%, 11.6% and 13.7%. A very different rate means the new session does
   not look like the training data — different expression, depth, or a detection
   run with different settings.
 - **A session imaged very differently** (laser power, objective, frame rate). The
   features are dimensionless by design and this shifts less than you would expect,
   but it is untested outside 20 Hz, 400×796 sparsery output.
-- **Only two mice are in the model.** Both are from cage 757460. Generalisation to
-  a genuinely different preparation is unmeasured.
+- **Four mice are in the model**, three from cage 757460 and one from 755774. Held
+  out, the out-of-cage mouse scores AP 0.918 — right on the mean — so crossing cages
+  costs nothing measurable. Generalisation to a genuinely different *preparation* is
+  still unmeasured.
 - **The middle band is not going to improve.** If you find yourself wishing the
   model were more decisive between 0.05 and 0.90, that is the known ceiling, not a
   tuning problem.
@@ -214,8 +271,9 @@ families that were tried and rejected — is in `scratch/clf/` and `scratch/clf/
 which are **git-ignored**, so it exists only on the machine where it was run.
 `scratch/clf/mm/report.html` is the written-up version.
 
-Provenance of the current model: trained on `757460_ms2/collated_aligned_newclf`
-and `757460_ms3/collated_aligned`, both fully hand-sorted.
+Provenance of the current model: trained on `757460_ms2/collated_aligned_newclf`,
+`757460_ms3/collated_aligned`, `757460_ms1/collated_aligned` and
+`755774_ms4/collated_aligned`, all fully hand-sorted.
 
 One caveat recorded there and worth repeating: the `ms2` labels were curated on
 top of predictions from a model trained on `ms3`, so the two label sets are not

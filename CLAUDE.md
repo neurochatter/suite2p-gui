@@ -167,13 +167,14 @@ editable finder as a namespace package. Delete that directory and reinstall.
 `dev/roiclf.py` scores ROIs with a cross-mouse model trained on hand-curated
 sessions, and writes the probabilities into `iscell.npy` column 1 (the GUI's
 bulk-sort panel thresholds that column). It beats the stock three-feature
-classifier substantially: leave-one-mouse-out AP 0.886 vs 0.62, and the review
-needed to recover 95% of true cells drops from ~670 ROIs to ~311.
+classifier substantially: leave-one-session-out AP 0.919 vs 0.62, and the review
+needed to recover 95% of true cells drops from ~670 ROIs to ~253.
 
 ```bash
 python dev/roiclf.py apply <plane0>            # score and write (--dry-run first)
 python dev/roiclf.py score <curated plane0>    # check it against cellstate.npy
 python dev/roiclf.py add   <curated plane0>    # fold a new session in and refit
+python dev/roiclf.py curve --plot              # held-out AP vs. training-set size
 python dev/roiclf.py info                      # what the model was built from
 ```
 
@@ -187,7 +188,10 @@ original is never overwritten), refuses to score a session the model trained on,
 and refuses to run on a curated session unless told what to do with
 `cellstate.npy`.
 
-Trained on `757460_ms2/collated_aligned_newclf` and `757460_ms3/collated_aligned`.
+Trained on four hand-sorted sessions: `757460_ms1/2/3` and `755774_ms4`, all
+`collated_aligned` (ms2 is `collated_aligned_newclf`). Still improving with each
+one added — `curve` is the check.
+
 Research pipeline and evaluation live in `scratch/clf/` (git-ignored).
 
 ## Scratch
