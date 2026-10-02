@@ -7,11 +7,11 @@ hand-curated sessions from more than one mouse, and writes the probabilities int
 
 Why it beats the stock classifier: the stock model uses three features
 (`skew`, `compact`, `npix_norm`) and, on our tissue, predicts roughly twice as many
-cells as a human accepts. This one uses 88 dimensionless features -- shape, trace
+cells as a human accepts. This one uses 87 dimensionless features -- shape, trace
 dynamics and summary-image contrast -- every one of which is either a ratio, a
 correlation or a normalised score, so nothing carries a session's absolute scale.
 Measured leave-one-session-out over the four curated sessions: mean average precision
-0.919, and the review needed to recover 95% of true cells is ~17% of the session
+0.921, and the review needed to recover 95% of true cells is ~17% of the session
 (the stock classifier needed ~48% when it was last measured on two of them).
 
 `curve` re-runs that check at every training-set size, which is how you tell whether
@@ -345,9 +345,18 @@ ABSOLUTE = re.compile(r"^(npix$|npix_soma|lam_sum|lam_max|lam_peakiness|lam_entr
                       r"|t_std_dff|t_mad_dff|t_noise|t_F_over_Fneu|t_contrast_z"
                       r"|i_.*_(mean|wmean|max|surround)$)")
 
+# Columns that record how a session was curated rather than anything about the ROI.
+# motion_corr is derived by the GUI at load time and written into stat.npy on its
+# first save (a merge) for every ROI it loaded; ROIs a merge creates never get the
+# key, so they read as NaN here. 85% of those are cells, so the column flags "a
+# human merged this", and a session the GUI never saved is NaN throughout.
+# (In collated sessions the saved value is 0.0 anyway: they have no offsets.) Still
+# extracted, so the model file and every cached feature table stay valid.
+LEAKS = {"motion_corr"}
+
 
 def relative_columns(names):
-    return [i for i, n in enumerate(names) if not ABSOLUTE.match(n)]
+    return [i for i, n in enumerate(names) if not ABSOLUTE.match(n) and n not in LEAKS]
 
 
 def labels_of(D):

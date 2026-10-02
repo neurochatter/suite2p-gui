@@ -19,16 +19,16 @@ junk you have to click through.
 
 `roiclf.py` replaces that score. It computes 128 features per ROI — mask shape,
 trace dynamics, contrast against the local surround in the summary images — keeps
-the 88 that carry no absolute scale, and runs a gradient-boosted model trained on
-sessions you have already curated by hand.
+the 87 that carry no absolute scale and are not a by-product of curation, and runs a
+gradient-boosted model trained on sessions you have already curated by hand.
 
 Measured by training on every curated session but one and scoring the one held out,
 averaged over the four sessions currently in the model:
 
 | | stock classifier | `roiclf.py` |
 |---|---|---|
-| average precision | 0.62 | **0.919** |
-| ROIs to review to find 95% of true cells | ~670 | **~253** |
+| average precision | 0.62 | **0.921** |
+| ROIs to review to find 95% of true cells | ~670 | **~252** |
 
 The stock column was measured on the first two sessions only; its backups have since
 been invalidated by ROI merges, so it has not been re-run on all four.
@@ -202,12 +202,21 @@ available**, so read it. Currently:
 ```
 held out 757460_ms2/collated_aligned_newclf: AUC 0.9893  AP 0.9135  review@95% 209/1393
 held out 757460_ms3/collated_aligned:        AUC 0.9810  AP 0.9105  review@95% 302/1402
-held out 757460_ms1/collated_aligned:        AUC 0.9906  AP 0.9323  review@95% 204/1367
-held out 755774_ms4/collated_aligned:        AUC 0.9883  AP 0.9178  review@95% 296/1651
+held out 757460_ms1/collated_aligned:        AUC 0.9911  AP 0.9361  review@95% 203/1367
+held out 755774_ms4/collated_aligned:        AUC 0.9886  AP 0.9243  review@95% 295/1651
 ```
 
 The file also stores a `groups` array — which source session each training row came
 from — which is what lets `curve` rebuild those splits without the data being mounted.
+
+Two kinds of extracted feature are never fitted on: anything carrying a session's
+absolute scale or FOV position (`ABSOLUTE` in the script), and `motion_corr`
+(`LEAKS`). The GUI writes `motion_corr` into `stat.npy` on its first save, for every
+ROI it had loaded, and ROIs a merge creates never get it — so in a curated session
+its missing values mark the hand-merged ROIs, 85% of which are cells. Dropping it
+moved held-out AP by +0.003. Both are dropped when the model is fitted, not at
+extraction, so excluding a column never needs the model file or a feature cache
+rebuilt.
 
 ## Is it still improving?
 
@@ -230,12 +239,12 @@ average precision:
   held out                                k=1      k=2      k=3
   757460_ms2/collated_aligned_newclf   0.8759   0.9023   0.9135
   757460_ms3/collated_aligned          0.8527   0.8970   0.9105
-  757460_ms1/collated_aligned          0.8938   0.9182   0.9323
-  755774_ms4/collated_aligned          0.8706   0.9027   0.9178
-  mean                                 0.8732   0.9051   0.9185
+  757460_ms1/collated_aligned          0.8938   0.9182   0.9361
+  755774_ms4/collated_aligned          0.8706   0.9045   0.9243
+  mean                                 0.8732   0.9055   0.9211
 
 ROIs to review for 95% recall:
-  mean                                    286      267      253
+  mean                                    286      267      252
 ```
 
 Every session improves on every other session, which is the shape you want — it means
@@ -257,7 +266,7 @@ printed verdict line calls that: `still improving` vs `flat`.
   features are dimensionless by design and this shifts less than you would expect,
   but it is untested outside 20 Hz, 400×796 sparsery output.
 - **Four mice are in the model**, three from cage 757460 and one from 755774. Held
-  out, the out-of-cage mouse scores AP 0.918 — right on the mean — so crossing cages
+  out, the out-of-cage mouse scores AP 0.924 — right on the mean — so crossing cages
   costs nothing measurable. Generalisation to a genuinely different *preparation* is
   still unmeasured.
 - **The middle band is not going to improve.** If you find yourself wishing the

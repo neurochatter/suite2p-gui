@@ -167,8 +167,8 @@ editable finder as a namespace package. Delete that directory and reinstall.
 `dev/roiclf.py` scores ROIs with a cross-mouse model trained on hand-curated
 sessions, and writes the probabilities into `iscell.npy` column 1 (the GUI's
 bulk-sort panel thresholds that column). It beats the stock three-feature
-classifier substantially: leave-one-session-out AP 0.919 vs 0.62, and the review
-needed to recover 95% of true cells drops from ~670 ROIs to ~253.
+classifier substantially: leave-one-session-out AP 0.921 vs 0.62, and the review
+needed to recover 95% of true cells drops from ~670 ROIs to ~252.
 
 ```bash
 python dev/roiclf.py apply <plane0>            # score and write (--dry-run first)
